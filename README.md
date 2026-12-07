@@ -42,10 +42,9 @@ ChatSocket/
 │   └── test/java/com/chat/                    # JUnit 5 Unit & Integration tests (IpMasker, LatencyStats, Logger, SSL Concurrency)
 └── docs/
     ├── LOAD_TEST_BENCHMARK_REPORT.md          # Báo cáo số liệu Trước/Sau & Nhật ký AI (PL.1.4)
-    ├── benchmarks/
-    │   ├── benchmark-summary.json             # Kết quả JSON 8 kịch bản (100/500/1000/2000 x Fixed/Virtual)
-    │   └── sample-server-events-masked.jsonl  # Log JSONL mẫu đã che IP thật phục vụ phân tích AI
-    └── superpowers/                           # Tài liệu thiết kế (Spec) & Kế hoạch triển khai (Plan)
+    └── benchmarks/
+        ├── benchmark-summary.json             # Kết quả JSON 8 kịch bản (100/500/1000/2000 x Fixed/Virtual)
+        └── sample-server-events-masked.jsonl  # Log JSONL mẫu đã che IP thật phục vụ phân tích AI
 ```
 
 ---
@@ -127,17 +126,15 @@ Kết quả thực nghiệm trên Windows 11 / Intel Core i5-12500H (12C/16T) / 
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `FixedThreadPool(100)` | 100 | 100 / 100 | 0.00% | 523.41 | 0.91 | 4.11 | 11.59 | 110 |
 | `FixedThreadPool(100)` | 500 | 100 / 500 | 80.00% | 510.11 | 0.79 | 1.57 | 2.08 | 110 |
-| `FixedThreadPool(100)` | 1.000 | 100 / 1.000 | 90.00% | 514.20 | 0.73 | 1.55 | 9.37 | 110 |
-| `FixedThreadPool(100)` | 2.000 | 100 / 2.000 | 95.00% | 514.74 | 0.75 | 1.35 | 1.74 | 110 |
+| `FixedThreadPool(100)` | 1,000 | 100 / 1,000 | 90.00% | 514.20 | 0.73 | 1.55 | 9.37 | 110 |
+| `FixedThreadPool(100)` | 2,000 | 100 / 2,000 | 95.00% | 514.74 | 0.75 | 1.35 | 1.74 | 110 |
 | **`VirtualThreads(Java21)`** | **100** | **100 / 100** | **0.00%** | **511.70** | 2.00 | 10.06 | 15.31 | **30** |
-| **`VirtualThreads(Java21)`** | **500** | **500 / 500** | **0.00%** | **2.353.94** | 1.60 | 27.32 | 66.29 | **30** |
-| **`VirtualThreads(Java21)`** | **1.000** | **1.000 / 1.000** | **0.00%** | **4.820.15** | 3.94 | 40.51 | 59.77 | **30** |
-| **`VirtualThreads(Java21)`** | **2.000** | **2.000 / 2.000** | **0.00%** | **9.354.50** | 2.66 | 4.74 | 6.75 | **30** |
+| **`VirtualThreads(Java21)`** | **500** | **500 / 500** | **0.00%** | **2,353.94** | 1.60 | 27.32 | 66.29 | **30** |
+| **`VirtualThreads(Java21)`** | **1,000** | **1,000 / 1,000** | **0.00%** | **4,820.15** | 3.94 | 40.51 | 59.77 | **30** |
+| **`VirtualThreads(Java21)`** | **2,000** | **2,000 / 2,000** | **0.00%** | **9,354.50** | 2.66 | 4.74 | 6.75 | **30** |
 
 ---
 
 ## 7. Tài liệu liên quan
 - Báo cáo hiệu năng & phân tích nút thắt: [docs/LOAD_TEST_BENCHMARK_REPORT.md](docs/LOAD_TEST_BENCHMARK_REPORT.md)
-- Thiết kế kỹ thuật (Spec): [docs/superpowers/specs/2026-12-07-kan-211-212-loadtest-virtual-threads-design.md](docs/superpowers/specs/2026-12-07-kan-211-212-loadtest-virtual-threads-design.md)
-- Kế hoạch triển khai (Plan): [docs/superpowers/plans/2026-12-07-kan-211-212-loadtest-virtual-threads.md](docs/superpowers/plans/2026-12-07-kan-211-212-loadtest-virtual-threads.md)
-- Hướng dẫn triển khai & tóm tắt tính năng gốc: [IMPLEMENTATION_GUIDE.md](IMPLEMENTATION_GUIDE.md), [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md)
+- Hướng dẫn triển khai & tóm tắt tính năng hệ thống: [IMPLEMENTATION_GUIDE.md](IMPLEMENTATION_GUIDE.md), [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md)

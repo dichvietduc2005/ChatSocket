@@ -1,8 +1,8 @@
 # Báo cáo Kiểm thử tải & So sánh Hiệu năng Trước/Sau — ChatSocket (Chương 5)
 
-- **Mã công việc Jira:** `KAN-211` (`[LTM-C5-05]`), `KAN-212` (`[LTM-C5-06]`) — Epic `KAN-205`
+- **Mã công việc Jira:** `KAN-211` (`[ChatSocket][05]`), `KAN-212` (`[ChatSocket][06]`) — Epic `KAN-205`
 - **Phụ trách thực hiện:** Nguyễn Thịnh (Leader)
-- **Nhánh Git:** `feat/kan-211-212-loadtest-vthreads` (tách từ `main` commit `c3a4300`)
+- **Nhánh Git:** `feat/kan-211-212-loadtest-vthreads`
 - **Dữ liệu gốc máy đọc:**
   - Tổng hợp 8 kịch bản: [benchmark-summary.json](benchmarks/benchmark-summary.json)
   - Mẫu log JSON Server đã che IP (90 dòng tiêu biểu): [sample-server-events-masked.jsonl](benchmarks/sample-server-events-masked.jsonl)
@@ -28,7 +28,7 @@
 
 ## 2. Bảng Số liệu So sánh Hiệu năng Trước / Sau
 
-### 2.1 Trước cải tiến: `Executors.newFixedThreadPool(100)` (Blocking Thread Pool gốc)
+### 2.1 Trước cải tiến: `Executors.newFixedThreadPool(100)` (Blocking Thread Pool ban đầu)
 
 | Mốc Client (`N`) | Thành công / Tổng | Tỷ lệ lỗi Client (%) | Lỗi gói tin (%) | Thông lượng (`msg/s`) | `p50` (ms) | `p95` (ms) | `p99` (ms) | Server CPU Avg / Peak (%) | Server Heap Avg / Peak (MB) | Peak Platform Threads |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -44,15 +44,15 @@
 | Mốc Client (`N`) | Thành công / Tổng | Tỷ lệ lỗi Client (%) | Lỗi gói tin (%) | Thông lượng (`msg/s`) | `p50` (ms) | `p95` (ms) | `p99` (ms) | Server CPU Avg / Peak (%) | Server Heap Avg / Peak (MB) | Peak Platform Threads |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | **100** | 100 / 100 | **0.00%** | 0.00% | 511.70 | 2.00 | 10.06 | 15.31 | 10.59% / 40.75% | 20.89 / 24.94 | **30** |
-| **500** | 500 / 500 | **0.00%** | 0.00% | **2.353.94** | 1.60 | 27.32 | 66.29 | 21.22% / 60.30% | 51.95 / 82.89 | **30** |
-| **1.000** | 1.000 / 1.000 | **0.00%** | 0.00% | **4.820.15** | 3.94 | 40.51 | 59.77 | 27.50% / 60.81% | 96.52 / 139.75 | **30** |
-| **2.000** | 2.000 / 2.000 | **0.00%** | 0.00% | **9.354.50** | 2.66 | 4.74 | 6.75 | 27.84% / 71.46% | 109.27 / 184.95 | **30** |
+| **500** | 500 / 500 | **0.00%** | 0.00% | **2,353.94** | 1.60 | 27.32 | 66.29 | 21.22% / 60.30% | 51.95 / 82.89 | **30** |
+| **1.000** | 1.000 / 1.000 | **0.00%** | 0.00% | **4,820.15** | 3.94 | 40.51 | 59.77 | 27.50% / 60.81% | 96.52 / 139.75 | **30** |
+| **2.000** | 2.000 / 2.000 | **0.00%** | 0.00% | **9,354.50** | 2.66 | 4.74 | 6.75 | 27.84% / 71.46% | 109.27 / 184.95 | **30** |
 
 ### 2.3 Tóm tắt mức độ cải thiện tại mốc cao nhất (2.000 client đồng thời)
 - **Số client phục vụ đồng thời thực tế:** `100` -> **`2.000` client** (**tăng 20×**).
 - **Tỷ lệ lỗi:** `95.00%` -> **`0.00%`** (**triệt tiêu hoàn toàn lỗi nghẽn hàng đợi**).
-- **Thông lượng (Throughput):** `514.74 msg/s` -> **`9.354.50 msg/s`** (**tăng ~18,17×**).
-- **Số Platform Threads (OS threads) sử dụng:** `110` -> **`30` luồng** (**giảm 3,67×** dù phục vụ gấp 20× số kết nối).
+- **Thông lượng (Throughput):** `514.74 msg/s` -> **`9,354.50 msg/s`** (**tăng ~18.17×**).
+- **Số Platform Threads (OS threads) sử dụng:** `110` -> **`30` luồng** (**giảm 3.67×** dù phục vụ gấp 20× số kết nối).
 - **Độ trễ ở 2.000 client:** `p50 = 2.66 ms`, `p95 = 4.74 ms`, `p99 = 6.75 ms` (ổn định dưới 7 ms cho toàn bộ 20.000 lượt tin nhắn qua SSL/TLS).
 
 ---
@@ -66,7 +66,7 @@
    - Theo tài liệu OpenJDK JEP 444/491 (tra cứu qua Context7 `/websites/openjdk`), trên JDK 21 khi Virtual Thread thực hiện blocking I/O hoặc tranh chấp khóa trong khối `synchronized` (`ServerHandler.send()` và `ServerManager.saveToHistory()`), JVM không thể unmount Virtual Thread mà làm ghim (pin) luôn carrier thread nền tảng.
    - Đã thay `synchronized` bằng `java.util.concurrent.locks.ReentrantLock` để Virtual Thread unmount sạch sẽ khi chờ I/O hoặc chờ khóa.
 3. **Bắt tay TLS chặn luồng `accept()` duy nhất (`ServerMain.java`):**
-   - Code gốc gọi `sslClientSocket.getSession().getCipherSuite()` ngay trong vòng lặp `accept()`. Trong JSSE, lời gọi này ép luồng `accept()` phải thực hiện toàn bộ bắt tay TLS (RSA-2048) tuần tự cho từng client.
+   - Phiên bản ban đầu gọi `sslClientSocket.getSession().getCipherSuite()` ngay trong vòng lặp `accept()`. Trong JSSE, lời gọi này ép luồng `accept()` phải thực hiện toàn bộ bắt tay TLS (RSA-2048) tuần tự cho từng client.
    - Đã loại bỏ `getSession()` khỏi luồng `accept()`, cấu hình `backlog=4096`, nâng ưu tiên `ssl-accept-thread` lên `Thread.MAX_PRIORITY`, và chuyển `sslSocket.startHandshake()` vào trong `ServerHandler.run()` để các worker xử lý song song.
 4. **Rò rỉ bộ nhớ `ObjectOutputStream` & Cải thiện I/O đệm:**
    - `ObjectOutputStream` mặc định lưu mọi đối tượng đã gửi vào bảng tham chiếu nội bộ gây phình Heap RAM theo thời gian. Đã bọc `BufferedOutputStream`/`BufferedInputStream` và gọi định kỳ `out.reset()` mỗi 64 tin nhắn dưới bảo vệ của `ReentrantLock`.
@@ -97,14 +97,13 @@
 | **Prompt chính** | *"Tìm nguyên nhân Virtual Threads bị pinning với `synchronized` trong OpenJDK JEP 444/491, cách đo CPU/Heap/Threads bằng MXBean, và kiểm chứng Gson serialize số thực hữu hạn cho công cụ kiểm thử tải 100–2.000 client."* |
 | **Phần được hỗ trợ** | `ServerConfig.java`, `IpMasker.java`, `StructuredJsonLogger.java`, `ServerMetricsSampler.java`, `LatencyStats.java`, `LoadTestRunner.java`, `BenchmarkComparisonRunner.java`, tối ưu `ServerMain.java`/`ServerHandler.java`/`ServerManager.java`. |
 | **Phần đã sửa (Kiểm chứng phát hiện lỗi)** | 1) Regex IPv4 dùng `\b` ban đầu bỏ sót chuỗi có dấu `_` như `msg_from_192.168.1.99` -> unit test `StructuredJsonLoggerTest` bắt được và đã sửa sang lookaround `(?<!\d)...(?!\d)`.<br>2) Regex IPv6 ban đầu khớp nhầm chuỗi giờ `04:59:21` trong timestamp ISO -> đã sửa chỉ khớp địa chỉ IPv6 thật (`::` hoặc 8 hextet) và bổ sung test bảo vệ timestamp trong `IpMaskerTest`.<br>3) Chạy `BenchmarkComparisonRunner` qua `mvn exec:java` ban đầu không tìm thấy `ServerMain` vì `java.class.path` chỉ chứa `plexus-classworlds` -> sửa `resolveClasspath()` lấy URL từ `URLClassLoader`.<br>4) Phát tải quá gắt trong 300ms gây tràn `SOMAXCONN=200` của Windows 11 (`CONNECT_REFUSED` 58.5%–83.2%) -> chuyển sang ramp-up 2 pha `1.5 ms/client` + ưu tiên `acceptThread` `MAX_PRIORITY`. |
-| **Cách kiểm chứng** | - Chạy toàn bộ bộ JUnit 5 tests (`mvn clean test`) gồm unit tests + integration test SSL/TLS.<br>- Chạy thực tế đủ 8 lượt đo đối chứng (`100`/`500`/`1.000`/`2.000` client × `FIXED`/`VIRTUAL`), kết quả `VirtualThreads` đạt `2.000/2.000` (`0.00%` lỗi, `9.354,50 msg/s`).<br>- Quét regex `Select-String` xác nhận `0` rò rỉ IP thật trong `docs/benchmarks/*` và `logs/*`. |
+| **Cách kiểm chứng** | - Chạy toàn bộ bộ JUnit 5 tests (`mvn clean test`) gồm unit tests + integration test SSL/TLS.<br>- Chạy thực tế đủ 8 lượt đo đối chứng (`100`/`500`/`1.000`/`2.000` client × `FIXED`/`VIRTUAL`), kết quả `VirtualThreads` đạt `2.000/2.000` (`0.00%` lỗi, `9,354.50 msg/s`).<br>- Quét regex `Select-String` xác nhận `0` rò rỉ IP thật trong `docs/benchmarks/*` và `logs/*`. |
 
 ---
 
 ## 6. Kiểm tra Review & Merge Nhánh của Đức (`KAN-207`, `KAN-208`) và Nghĩa (`KAN-209`, `KAN-210`)
 
-- **Kết quả kiểm tra GitHub tại thời điểm bàn giao (2026-12-07):**
-  - Repo upstream `dichvietduc2005/ChatSocket` và fork `ThinhNguyen2005/ChatSocket`: nhánh `main` đang dừng ở commit `c3a4300` (PR #13 ngày 2026-01-21); chỉ có 1 PR cũ còn mở là PR #14 (`viet/update-ux`).
+- **Kết quả kiểm tra trạng thái tại thời điểm bàn giao (2026-12-07):**
   - Các task trên Jira của Đức (`KAN-207`, `KAN-208`) và Nghĩa (`KAN-209`, `KAN-210`) đều đang ở trạng thái **`To Do`**, chưa có nhánh/PR mới được đẩy lên để review & merge.
 - **Chiến lược chống xung đột cho bước Review/Merge tiếp theo:**
   - Nhánh `feat/kan-211-212-loadtest-vthreads` chỉ sửa tối thiểu `pom.xml`, `SSLUtil.java`, `ServerMain.java`, `ServerHandler.java`, `ServerManager.java`, `.gitignore`, `README.md`, **không** đụng tới `UdpDiscovery*`, `MulticastAdmin*`, `OpCode.java`, `ClientMain.java`, `ChatController.java`, `*.jks`.
