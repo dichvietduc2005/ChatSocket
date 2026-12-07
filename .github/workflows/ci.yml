@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (Java 21)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Ensure SSL keystore & truststore for tests
+        run: |
+          if [ ! -f server.jks ] || [ ! -f client-truststore.jks ]; then
+            keytool -genkeypair \
+              -alias chatserver \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 365 \
+              -keystore server.jks \
+              -storepass changeme \
+              -keypass changeme \
+              -dname "CN=ChatServer, OU=IT, O=ChatApp, L=HoChiMinh, ST=HCMC, C=VN" \
+              -noprompt
+            keytool -exportcert \
+              -alias chatserver \
+              -keystore server.jks \
+              -storepass changeme \
+              -file server.cer
+            keytool -importcert \
+              -alias chatserver \
+              -file server.cer \
+              -keystore client-truststore.jks \
+              -storepass changeme \
+              -noprompt
+          fi
+
+      - name: Build & Run Tests
+        run: mvn -B clean test
+
+      - name: Upload Surefire test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: target/surefire-reports
+          if-no-files-found: ignore
