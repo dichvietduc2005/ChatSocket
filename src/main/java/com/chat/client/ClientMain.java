@@ -17,9 +17,9 @@ import java.util.Set;
 
 import javax.net.ssl.SSLSocket;
 
+import com.chat.client.controller.DiscoveryControls;
 import com.chat.client.network.HttpUploadClient;
 import com.chat.client.network.MulticastAdminListener;
-import com.chat.client.network.UdpDiscovery;
 import com.chat.common.crypto.SSLUtil;
 import com.chat.common.model.ChatMessage;
 import com.chat.common.protocol.NetworkConstants;
@@ -103,7 +103,7 @@ public class ClientMain extends Application {
     private DatagramSocket buzzSocket;
     
     // --- MULTICAST ADMIN LISTENER ---
-    private MulticastAdminListener adminListener;
+    private final MulticastAdminListener adminListener = new MulticastAdminListener();
 
     @Override
     public void start(Stage primaryStage) {
@@ -144,7 +144,8 @@ public class ClientMain extends Application {
         grid.add(ipField, 1, 2);
         grid.add(portLabel, 0, 3);
         grid.add(portField, 1, 3);
-        grid.add(infoLabel, 0, 4, 2, 1);
+        grid.add(new DiscoveryControls(ipField, portField, infoLabel), 1, 4);
+        grid.add(infoLabel, 0, 5, 2, 1);
         
         ButtonType loginButtonType = new ButtonType("Kết nối", ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(loginButtonType, ButtonType.CANCEL);
@@ -159,25 +160,6 @@ public class ClientMain extends Application {
             return null;
         });
         
-        // Tự động tìm Server qua UDP Discovery (prefill IP/Port nếu tìm thấy)
-        UdpDiscovery.discoverServer().thenAccept(addr -> {
-            Platform.runLater(() -> {
-                if (addr != null && addr.contains(":")) {
-                    String[] parts = addr.split(":");
-                    ipField.setText(parts[0]);
-                    // Nếu server trả TCP (8888), tự động chuyển sang SSL (8889)
-                    if (parts.length > 1 && parts[1].equals(String.valueOf(NetworkConstants.TCP_PORT))) {
-                        portField.setText(String.valueOf(NetworkConstants.TCP_SSL_PORT));
-                    } else if (parts.length > 1) {
-                        portField.setText(parts[1]);
-                    }
-                    infoLabel.setText("Đã tìm thấy server: " + ipField.getText() + ":" + portField.getText());
-                } else {
-                    infoLabel.setText("Không tìm thấy tự động. Bạn có thể nhập IP/Port.");
-                }
-            });
-        });
-
         var result = dialog.showAndWait();
         if (result.isPresent() && !result.get().trim().isEmpty()) {
             username = result.get().trim();
@@ -222,7 +204,16 @@ public class ClientMain extends Application {
         currentTargetLabel.setStyle("-fx-font-weight: bold; -fx-text-fill: #555;");
 
         header.getChildren().addAll(logoLabel, spacer, currentTargetLabel);
-        root.setTop(header);
+        Label emergency = new Label();
+        emergency.setId("admin-emergency");
+        emergency.setWrapText(true);
+        emergency.setMaxWidth(Double.MAX_VALUE);
+        emergency.setMaxHeight(100);
+        emergency.setPadding(new Insets(8, 10, 8, 10));
+        emergency.setStyle("-fx-background-color: #fff1f0; -fx-text-fill: #9f1717; -fx-font-weight: bold;");
+        emergency.setVisible(false);
+        emergency.managedProperty().bind(emergency.visibleProperty());
+        root.setTop(new VBox(header, emergency));
 
         // --- LEFT SIDEBAR ---
         VBox leftSide = new VBox();
@@ -310,6 +301,16 @@ public class ClientMain extends Application {
         primaryStage.setScene(scene);
         primaryStage.setOnCloseRequest(e -> closeConnection());
         primaryStage.show();
+
+        try {
+            adminListener.start(message -> Platform.runLater(() -> {
+                addMessageToConversation("🔔 ADMIN CHAT", message);
+                emergency.setText("Khẩn cấp: " + message.getContent());
+                emergency.setVisible(true);
+            }));
+        } catch (IOException e) {
+            System.err.println("Failed to start Multicast Admin Listener: " + e.getMessage());
+        }
     }
     
     private void switchChatData(String key) {
@@ -346,16 +347,7 @@ public class ClientMain extends Application {
             // Khởi động Buzz listener
             initBuzzListener();
             
-            // [MỚI] Khởi động Multicast Admin Listener
-            try {
-                adminListener = new MulticastAdminListener();
-                adminListener.start(msg -> {
-                    Platform.runLater(() -> addMessageToConversation("🔔 ADMIN CHAT", msg));
-                });
-            } catch (Exception e) {
-                System.err.println("Failed to start Multicast Admin Listener: " + e.getMessage());
-            }
-            
+
             // Vòng lặp lắng nghe tin nhắn
             while (sslSocket != null && !sslSocket.isClosed()) {
                 try {
@@ -500,6 +492,7 @@ public class ClientMain extends Application {
     }
 
     private void closeConnection() {
+        adminListener.stop();
         try {
             if (out != null) {
                 out.writeObject(new ChatMessage(OpCode.LOGOUT, username, null, null));
@@ -507,11 +500,7 @@ public class ClientMain extends Application {
             }
             if (sslSocket != null) sslSocket.close();
             stopBuzzListener();
-            
-            // [MỚI] Dừng Multicast Listener
-            if (adminListener != null) {
-                adminListener.stop();
-            }
+
         } catch (Exception e) {}
         System.exit(0);
     }

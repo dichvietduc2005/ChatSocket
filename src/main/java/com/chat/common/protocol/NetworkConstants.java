@@ -9,7 +9,7 @@ public class NetworkConstants {
     public static final int TCP_SSL_PORT = 8889;
 
     // UDP Ports
-    public static final int UDP_DISCOVERY_PORT = 9999;
+    public static final int UDP_DISCOVERY_PORT = 16001;
     public static final int UDP_BUZZ_PORT = 9998;
 
     // Multicast
@@ -23,8 +23,9 @@ public class NetworkConstants {
     public static final int GRPC_PORT = 50051;
 
     // Discovery Messages
-    public static final String DISCOVERY_REQUEST = "WHERE_IS_SERVER?";
-    public static final String DISCOVERY_RESPONSE = "I_AM_SERVER";
+    public static final String DISCOVERY_MULTICAST_ADDRESS = "239.1.2.4";
+    public static final String DISCOVERY_REQUEST = "DISCOVER chat";
+    public static final String DISCOVERY_RESPONSE = "SERVICE chat";
 
     private NetworkConstants() {
         // Prevent instantiation

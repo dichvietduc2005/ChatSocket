@@ -55,6 +55,10 @@ public class ServerMain {
                     runningServer.close();
                 }
             } else {
+                if (runningServer.adminServer != null) {
+                    Thread.ofPlatform().daemon().name("multicast-admin-console")
+                            .start(runningServer.adminServer::readConsole);
+                }
                 runningServer.awaitAcceptLoop();
             }
         } catch (Exception e) {
@@ -80,9 +84,7 @@ public class ServerMain {
         ACTIVE_LOGGER.set(jsonLogger);
         ACTIVE_SAMPLER.set(sampler);
 
-        if (!config.isLoadTest()) {
-            startAuxiliaryServices();
-        } else {
+        if (config.isLoadTest()) {
             System.out.println(">>> LOAD-TEST MODE ACTIVE (executor=" + config.executorMode()
                     + ", backlog=" + config.backlog() + ") <<<");
         }
@@ -90,6 +92,16 @@ public class ServerMain {
         SSLContext sslContext = SSLUtil.createServerSSLContext(config.keystorePath(), config.keystorePassword());
         SSLServerSocket sslServerSocket = SSLUtil.createSSLServerSocket(config.port(), config.backlog(), sslContext);
         int boundPort = sslServerSocket.getLocalPort();
+
+        UdpDiscoveryServer discoveryServer = null;
+        MulticastAdminServer adminServer = null;
+        if (!config.isLoadTest()) {
+            startAuxiliaryServices();
+            discoveryServer = new UdpDiscoveryServer(boundPort);
+            discoveryServer.start();
+            adminServer = new MulticastAdminServer();
+            adminServer.start();
+        }
 
         if (jsonLogger != null) {
             jsonLogger.logEvent("SERVER_STARTED", "server", config.host(), 0L,
@@ -114,7 +126,8 @@ public class ServerMain {
         acceptThread.setPriority(Thread.MAX_PRIORITY);
         acceptThread.start();
 
-        return new RunningServer(boundPort, running, sslServerSocket, acceptThread, pool, sampler, jsonLogger);
+        return new RunningServer(boundPort, running, sslServerSocket, acceptThread, pool, sampler, jsonLogger,
+                discoveryServer, adminServer);
     }
 
     private static void startAuxiliaryServices() {
@@ -144,20 +157,6 @@ public class ServerMain {
         }, "websocket-log-thread");
         wsThread.setDaemon(true);
         wsThread.start();
-
-        Thread udpThread = new Thread(() -> {
-            System.out.println("[Service] Starting UDP Discovery Server...");
-            new UdpDiscoveryServer().start();
-        }, "udp-discovery-thread");
-        udpThread.setDaemon(true);
-        udpThread.start();
-
-        Thread multicastThread = new Thread(() -> {
-            System.out.println("[Service] Starting Multicast Admin Server...");
-            new MulticastAdminServer().start();
-        }, "multicast-admin-thread");
-        multicastThread.setDaemon(true);
-        multicastThread.start();
     }
 
     public static final class RunningServer implements AutoCloseable {
@@ -168,6 +167,8 @@ public class ServerMain {
         private final ExecutorService pool;
         private final ServerMetricsSampler sampler;
         private final StructuredJsonLogger logger;
+        private final UdpDiscoveryServer discoveryServer;
+        private final MulticastAdminServer adminServer;
         private final AtomicBoolean closed = new AtomicBoolean(false);
 
         private RunningServer(
@@ -177,7 +178,9 @@ public class ServerMain {
                 Thread acceptThread,
                 ExecutorService pool,
                 ServerMetricsSampler sampler,
-                StructuredJsonLogger logger
+                StructuredJsonLogger logger,
+                UdpDiscoveryServer discoveryServer,
+                MulticastAdminServer adminServer
         ) {
             this.port = port;
             this.running = running;
@@ -186,6 +189,8 @@ public class ServerMain {
             this.pool = pool;
             this.sampler = sampler;
             this.logger = logger;
+            this.discoveryServer = discoveryServer;
+            this.adminServer = adminServer;
         }
 
         public int getPort() {
@@ -202,6 +207,12 @@ public class ServerMain {
                 return;
             }
             running.set(false);
+            if (discoveryServer != null) {
+                discoveryServer.stop();
+            }
+            if (adminServer != null) {
+                adminServer.stop();
+            }
             try {
                 if (!serverSocket.isClosed()) {
                     serverSocket.close();

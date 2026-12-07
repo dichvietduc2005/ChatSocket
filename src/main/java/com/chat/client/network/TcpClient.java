@@ -19,8 +19,6 @@ public class TcpClient {
     // === Cấu hình lấy từ NetworkConstants (Không dùng số cứng) ===
     private static final int SERVER_PORT = NetworkConstants.TCP_PORT;
     private static final int UDP_BUZZ_PORT = NetworkConstants.UDP_BUZZ_PORT;
-    private static final int MULTICAST_PORT = NetworkConstants.MULTICAST_PORT;
-    private static final String MULTICAST_ADDRESS = NetworkConstants.MULTICAST_ADDRESS;
 
     // === TCP/SSL COMPONENTS ===
     private Socket socket;
@@ -33,7 +31,7 @@ public class TcpClient {
 
     // === UDP & MULTICAST COMPONENTS ===
     private DatagramSocket buzzSocket;
-    private MulticastSocket multicastSocket;
+    private final MulticastAdminListener adminListener = new MulticastAdminListener();
     private Stage primaryStage;
 
     // ================== 1. PHẦN KẾT NỐI TCP/SSL ==================
@@ -121,6 +119,7 @@ public class TcpClient {
 
     public void closeConnection() {
         isRunning = false;
+        stopMulticastListener();
         try {
             if (out != null)
                 out.close();
@@ -129,7 +128,6 @@ public class TcpClient {
             if (socket != null)
                 socket.close();
             stopBuzzListener(); // Dừng luôn UDP
-            stopMulticastListener(); // Dừng luôn Multicast
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -216,47 +214,22 @@ public class TcpClient {
             buzzSocket.close();
     }
 
-    // ================== 3. MULTICAST (CỦA THỊNH - GIỮ NGUYÊN) ==================
+    // ================== 3. MULTICAST ==================
     public void startMulticastListener(TextArea notificationArea) {
         try {
-            multicastSocket = new MulticastSocket(MULTICAST_PORT);
-            InetSocketAddress group = new InetSocketAddress(InetAddress.getByName(MULTICAST_ADDRESS), MULTICAST_PORT);
-            NetworkInterface netIf = NetworkInterface.getByInetAddress(InetAddress.getLocalHost());
-            multicastSocket.joinGroup(group, netIf);
-
-            new Thread(() -> {
-                byte[] buf = new byte[1024];
-                while (!multicastSocket.isClosed()) {
-                    try {
-                        DatagramPacket pack = new DatagramPacket(buf, buf.length);
-                        multicastSocket.receive(pack);
-                        String rawMsg = new String(pack.getData(), 0, pack.getLength());
-
-                        // Strip "ADMIN:" prefix if present
-                        final String msg = rawMsg.startsWith("ADMIN:") ? rawMsg.substring(6) : rawMsg;
-
-                        // Hiển thị trong TextArea (nếu có) hoặc console (nếu không có)
-                        if (notificationArea != null) {
-                            Platform.runLater(() -> notificationArea.appendText("🔔 ADMIN: " + msg + "\n"));
-                        } else {
-                            // Console mode (cho DemoClient)
-                            System.out.println("🔔 ADMIN: " + msg);
-                        }
-                    } catch (Exception e) {
-                        if (!multicastSocket.isClosed()) {
-                            System.err.println("Error receiving multicast: " + e.getMessage());
-                        }
-                    }
+            adminListener.start(message -> {
+                if (notificationArea == null) {
+                    System.out.println("🔔 ADMIN: " + message.getContent());
+                } else {
+                    Platform.runLater(() -> notificationArea.appendText("🔔 ADMIN: " + message.getContent() + "\n"));
                 }
-            }).start();
-        } catch (Exception e) {
-            System.err.println("Lỗi UDP: " + e.getMessage());
-            e.printStackTrace();
+            });
+        } catch (IOException e) {
+            System.err.println("Failed to start Multicast Admin Listener: " + e.getMessage());
         }
     }
 
     public void stopMulticastListener() {
-        if (multicastSocket != null)
-            multicastSocket.close();
+        adminListener.stop();
     }
 }

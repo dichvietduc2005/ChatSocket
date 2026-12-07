@@ -1,6 +1,6 @@
 # ChatSocket Implementation Guide
 
-Hướng dẫn sử dụng các tính năng đã triển khai: UDP Buzz, Broadcast Discovery, Multicast Admin, SSL/TLS
+Hướng dẫn sử dụng các tính năng đã triển khai: UDP Buzz, khám phá dịch vụ LAN, thông báo khẩn cấp qua Multicast và SSL/TLS
 
 ## 1. UDP Buzz - Rung cửa sổ & Âm thanh
 
@@ -34,95 +34,33 @@ tcpClient.stopBuzzListener();
 
 ---
 
-## 2. Broadcast Discovery - Tự động tìm Server
+## 2. Khám phá dịch vụ LAN (KAN-210)
 
-### Tính năng
-- Client gửi UDP broadcast "WHERE_IS_SERVER?" đến 255.255.255.255
-- Server lắng nghe và trả lời IP của nó
-- Client tự động điền server address
+Khi mở màn hình kết nối, client gửi một gói `DISCOVER chat` tới nhóm `239.1.2.4:16001` (TTL 1). Server chờ ngẫu nhiên 0–300 ms rồi phản hồi unicast `SERVICE chat <port>` về địa chỉ và cổng nguồn của client. `<port>` là cổng TLS mà server đã bind, kể cả khi cấu hình cổng động.
 
-### Cách sử dụng
+Client lấy IP từ gói phản hồi, bỏ qua phản hồi sai định dạng và gộp các địa chỉ trùng IP/cổng. Danh sách server tìm được xuất hiện trên màn hình kết nối. Chọn một server để điền IP và cổng tự động. Nút **Tìm lại** gửi tối đa một yêu cầu mỗi 5 giây.
 
-#### Server - Khởi động Discovery Server
-```java
-UdpDiscoveryServer discoveryServer = new UdpDiscoveryServer();
-discoveryServer.start();  // Lắng nghe port 9999
-
-// Dừng khi shutdown
-discoveryServer.stop();
-```
-
-#### Client - Tìm Server
-```java
-// Cách 1: Timeout mặc định 3000ms
-UdpDiscovery.discoverServer()
-    .thenAccept(serverAddress -> {
-        if (serverAddress != null) {
-            System.out.println("Found server at: " + serverAddress);
-            // Kết nối đến server
-        } else {
-            System.out.println("Server not found");
-        }
-    });
-
-// Cách 2: Custom timeout
-UdpDiscovery.discoverServer(5000)  // 5 seconds
-    .thenAccept(serverAddress -> {
-        // ...
-    });
-```
-
-### Port
-- **UDP Port 9999** (NetworkConstants.UDP_DISCOVERY_PORT)
-
-### Discovery Protocol
-- Request: `WHERE_IS_SERVER?`
-- Response: `I_AM_SERVER` (từ server IP)
+- Đặt `CHAT_DISCOVERY_MODE=broadcast` trên client để gửi broadcast thay cho multicast. Server nhận cả hai loại yêu cầu trên UDP `16001`.
+- Có thể đặt `CHAT_LAN_IP` là địa chỉ IPv4 cục bộ của card mạng cần dùng trên từng máy, ví dụ khi có thêm card VPN. Giá trị này cũng áp dụng cho thông báo khẩn cấp.
 
 ---
 
-## 3. Multicast Admin - Thông báo Admin cho tất cả Client
+## 3. Thông báo khẩn cấp qua Multicast (KAN-209)
 
-### Tính năng
-- Admin gửi thông báo qua Multicast (địa chỉ 230.0.0.1)
-- Tất cả client lắng nghe địa chỉ này
-- Thông báo hiển thị dòng chạy ngang trên UI
+Server phát UDP multicast đến `230.0.0.1:9997`. Mỗi gói có mã nhận dạng UUID (`msgId`), timestamp theo mili giây, văn bản UTF-8 và chữ ký HMAC-SHA-256. Client xác thực chữ ký, loại gói quá 30 giây, timestamp đi trước quá 5 giây và thông báo đã hiển thị, đồng thời giới hạn hiển thị một thông báo mỗi giây.
 
-### Cách sử dụng
+Trước khi khởi động, thiết lập cùng khóa Base64 trong `CHAT_ADMIN_MULTICAST_KEY` ở cả server và client. Tạo khóa ngẫu nhiên 32 byte trên server rồi cung cấp cùng giá trị cho các client tin cậy. Ai có khóa chung đều có thể ký thông báo.
 
-#### Server - Khởi động Multicast Server
-```java
-MulticastAdminServer multicastServer = new MulticastAdminServer();
-multicastServer.start();  // Bắt đầu lắng nghe input từ console
-
-// Gửi thông báo lập trình
-multicastServer.sendAdminNotification("Server sẽ bảo trì từ 10:00 AM");
-
-// Dừng khi shutdown
-multicastServer.stop();
+```powershell
+$keyBytes = New-Object byte[] 32
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($keyBytes)
+$rng.Dispose()
+$env:CHAT_ADMIN_MULTICAST_KEY = [Convert]::ToBase64String($keyBytes)
 ```
 
-#### Client - Lắng nghe Admin Notifications
-```java
-TcpClient tcpClient = new TcpClient();
-TextArea notificationArea = new TextArea();  // JavaFX TextArea
-
-tcpClient.startMulticastListener(notificationArea);
-
-// Thông báo sẽ tự động hiển thị trong TextArea với format: 🔔 [message]
-
-// Dừng khi shutdown
-tcpClient.stopMulticastListener();
-```
-
-### Port
-- **Multicast Address**: 230.0.0.1
-- **Multicast Port**: 9997 (NetworkConstants.MULTICAST_PORT)
-
-### Format Tin nhắn
-- Format gửi: `ADMIN:message content`
-- Format nhận: `ADMIN:` prefix được strip, chỉ hiển thị content
-
+TTL mặc định là `1`. Đặt `CHAT_ADMIN_MULTICAST_TTL=4` ở server trước khi chạy để dùng TTL 4. Với server chạy chế độ đầy đủ, gõ nội dung có dấu trong console và nhấn Enter. Trên Windows, chạy `chcp 65001` trong terminal server trước khi khởi động để nhập tiếng Việt qua UTF-8. Thông báo hợp lệ xuất hiện ở đầu cửa sổ chat và được lưu trong kênh **ADMIN CHAT**. Để kiểm tra TTL trên Wireshark, dùng bộ lọc `ip.dst == 230.0.0.1 && udp.dstport == 9997` và xem trường `ip.ttl`.
+\\
 ---
 
 ## 4. SSL/TLS - Mã hóa truyền thông
@@ -254,36 +192,8 @@ public class ClientMain extends Application {
 ```
 
 ### Server Startup
-```java
-public class ServerMain {
-    public static void main(String[] args) {
-        // 1. Khởi động UDP Discovery Server
-        UdpDiscoveryServer discoveryServer = new UdpDiscoveryServer();
-        discoveryServer.start();
-        
-        // 2. Khởi động Multicast Admin Server
-        MulticastAdminServer multicastServer = new MulticastAdminServer();
-        multicastServer.start();
-        
-        // 3. Khởi động TCP Server (SSL hoặc normal)
-        try {
-            SSLContext sslContext = SSLUtil.createServerSSLContext("server.jks", "changeme");
-            SSLServerSocket serverSocket = SSLUtil.createSSLServerSocket(
-                NetworkConstants.TCP_SSL_PORT,
-                sslContext
-            );
-            
-            ExecutorService executor = Executors.newFixedThreadPool(10);
-            while (true) {
-                SSLSocket clientSocket = (SSLSocket) serverSocket.accept();
-                executor.execute(new ServerHandler(clientSocket));
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-}
-```
+
+Chạy `com.chat.server.ServerMain` ở chế độ đầy đủ. Sau khi bind TLS, server tự khởi động discovery với cổng TLS thực tế và bộ gửi multicast nếu đã thiết lập khóa HMAC.
 
 ---
 
@@ -293,7 +203,7 @@ public class ServerMain {
 |---------|----------|------|---------|
 | TCP Chat (Normal) | TCP | 8888 | Server IP |
 | TCP Chat (Secured) | SSL/TLS | 8889 | Server IP |
-| UDP Discovery | UDP Broadcast | 9999 | 255.255.255.255 |
+| UDP Discovery | UDP Multicast/Broadcast | 16001 | 239.1.2.4 hoặc địa chỉ broadcast của LAN |
 | UDP Buzz | UDP Unicast | 9998 | Target Client IP |
 | Multicast Admin | UDP Multicast | 9997 | 230.0.0.1 |
 
@@ -302,9 +212,9 @@ public class ServerMain {
 ## Troubleshooting
 
 ### 1. Discovery không tìm thấy server
-- Kiểm tra firewall cho UDP port 9999
+- Kiểm tra firewall cho UDP port 16001
 - Kiểm tra server đang chạy `UdpDiscoveryServer`
-- Chắc chắn broadcast address là 255.255.255.255
+- Kiểm tra card mạng dùng để tìm server. Nếu mạng chặn multicast, thử chế độ broadcast.
 
 ### 2. Buzz không được nghe
 - Kiểm tra firewall cho UDP port 9998
@@ -312,7 +222,7 @@ public class ServerMain {
 - Sử dụng IP address chính xác của target client
 
 ### 3. Multicast không nhận thông báo
-- Kiểm tra multicast address 230.0.0.1 được hỗ trợ
+- Kiểm tra khóa HMAC giống nhau, đồng hồ được đồng bộ và mạng hỗ trợ multicast 230.0.0.1
 - Kiểm tra firewall cho UDP port 9997
 - Chắc chắn `startMulticastListener()` được gọi trước khi server gửi
 

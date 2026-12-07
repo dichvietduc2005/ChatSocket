@@ -1,7 +1,6 @@
 package com.chat.client.controller;
 
 import com.chat.client.network.TcpClient;
-import com.chat.client.network.UdpDiscovery;
 import com.chat.common.protocol.NetworkConstants;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
@@ -11,7 +10,9 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
+import javafx.stage.WindowEvent;
 
 import java.io.IOException;
 
@@ -28,28 +29,14 @@ public class ConnectController {
     private Button btnConnect;
 
     @FXML
+    private VBox discoveryRow;
+
+    private DiscoveryControls discovery;
+
+    @FXML
     public void initialize() {
-        lblStatus.setText("Đang tìm Server trong mạng nội bộ...");
-        UdpDiscovery.discoverServer().thenAccept(serverAddr -> {
-            javafx.application.Platform.runLater(() -> {
-                if (serverAddr != null) {
-                    String[] parts = serverAddr.split(":");
-                    txtIp.setText(parts[0]);
-                    // Tự động dùng port SSL (8889) nếu discovery trả về port TCP (8888)
-                    if (parts.length > 1 && parts[1].equals(String.valueOf(NetworkConstants.TCP_PORT))) {
-                        txtPort.setText(String.valueOf(NetworkConstants.TCP_SSL_PORT));
-                        lblStatus.setText("Đã tìm thấy Server! (SSL/TLS)");
-                    } else {
-                        txtPort.setText(parts.length > 1 ? parts[1] : String.valueOf(NetworkConstants.TCP_SSL_PORT));
-                        lblStatus.setText("Đã tìm thấy Server!");
-                    }
-                } else {
-                    // Mặc định dùng SSL port
-                    txtPort.setText(String.valueOf(NetworkConstants.TCP_SSL_PORT));
-                    lblStatus.setText("Không tìm thấy Server tự động. Hãy nhập tay.");
-                }
-            });
-        });
+        discovery = new DiscoveryControls(txtIp, txtPort, lblStatus);
+        discoveryRow.getChildren().add(discovery);
     }
 
     @FXML
@@ -73,8 +60,7 @@ public class ConnectController {
         // Khởi tạo Client và kết nối
         TcpClient client = new TcpClient();
         
-        // Xác định có dùng SSL không (port 8889 = SSL, port 8888 = TCP thường)
-        boolean useSSL = (port == NetworkConstants.TCP_SSL_PORT);
+        boolean useSSL = port == NetworkConstants.TCP_SSL_PORT || discovery.isDiscovered(ip, port);
         
         boolean connected = client.connect(ip, port, name, useSSL);
 
@@ -95,13 +81,8 @@ public class ConnectController {
                 // Kích hoạt các tính năng: UDP Buzz, Multicast
                 client.initBuzzListener(stage);
                 
-                // Lấy TextArea từ ChatController để hiển thị multicast notifications
-                javafx.scene.control.TextArea notificationArea = chatController.getNotificationArea();
-                if (notificationArea != null) {
-                    client.startMulticastListener(notificationArea);
-                } else {
-                    client.startMulticastListener(null); // Console mode
-                }
+                client.startMulticastListener(chatController.getNotificationArea());
+                stage.addEventHandler(WindowEvent.WINDOW_HIDDEN, e -> client.stopMulticastListener());
 
             } catch (IOException e) {
                 e.printStackTrace();
