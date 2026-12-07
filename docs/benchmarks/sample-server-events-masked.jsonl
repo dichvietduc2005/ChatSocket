@@ -1,0 +1,90 @@
+{"timestamp":"2026-12-07T04:59:27.921084100Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":6.97,"heapMb":16.0,"platformThreads":9,"activeConnections":0}
+{"timestamp":"2026-12-07T04:59:27.949739500Z","event":"SERVER_STARTED","connId":"server","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"port=17263,executor=FIXED"}
+{"timestamp":"2026-12-07T04:59:28.311765800Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":44.8,"heapMb":24.05,"platformThreads":110,"activeConnections":0}
+{"timestamp":"2026-12-07T04:59:28.598395600Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":44.8,"heapMb":21.06,"platformThreads":110,"activeConnections":100}
+{"timestamp":"2026-12-07T04:59:28.639374Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":44.8,"heapMb":22.06,"platformThreads":110,"activeConnections":100}
+{"timestamp":"2026-12-07T04:59:28.714440200Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":44.8,"heapMb":22.06,"platformThreads":110,"activeConnections":100}
+{"timestamp":"2026-12-07T04:59:28.910109300Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":25.4,"heapMb":23.06,"platformThreads":110,"activeConnections":100}
+{"timestamp":"2026-12-07T04:59:29.107062100Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":25.4,"heapMb":24.06,"platformThreads":110,"activeConnections":100}
+{"timestamp":"2026-12-07T04:59:29.310233300Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":25.4,"heapMb":25.06,"platformThreads":110,"activeConnections":100}
+{"timestamp":"2026-12-07T04:59:29.518555700Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"FIXED","cpuPct":0.64,"heapMb":27.06,"platformThreads":110,"activeConnections":100}
+{"timestamp":"2026-12-07T04:59:32.974234300Z","event":"CLIENT_ERROR","connId":"conn-102","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.974234300Z","event":"CLIENT_ERROR","connId":"conn-105","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.974234300Z","event":"CLIENT_ERROR","connId":"conn-101","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.974234300Z","event":"CLIENT_ERROR","connId":"conn-104","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.974234300Z","event":"CLIENT_ERROR","connId":"conn-106","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.975234300Z","event":"CLIENT_ERROR","connId":"conn-103","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.975740300Z","event":"CLIENT_ERROR","connId":"conn-108","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.975740300Z","event":"CLIENT_ERROR","connId":"conn-115","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.975740300Z","event":"CLIENT_ERROR","connId":"conn-117","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.976747400Z","event":"CLIENT_ERROR","connId":"conn-114","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.976747400Z","event":"CLIENT_ERROR","connId":"conn-120","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.976747400Z","event":"CLIENT_ERROR","connId":"conn-119","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.976747400Z","event":"CLIENT_ERROR","connId":"conn-124","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.977746800Z","event":"CLIENT_ERROR","connId":"conn-123","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:32.977746800Z","event":"CLIENT_ERROR","connId":"conn-130","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":0,"detail":"An established connection was aborted by the software in your host machine"}
+{"timestamp":"2026-12-07T04:59:28.395325600Z","event":"CLIENT_CONNECTED","connId":"conn-34","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":332160,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.395325600Z","event":"CLIENT_CONNECTED","connId":"conn-98","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":260517,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.395325600Z","event":"CLIENT_CONNECTED","connId":"conn-56","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":264216,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.395325600Z","event":"CLIENT_CONNECTED","connId":"conn-25","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":381846,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.396327600Z","event":"CLIENT_CONNECTED","connId":"conn-89","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":264496,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.396327600Z","event":"CLIENT_CONNECTED","connId":"conn-76","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":267409,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.396327600Z","event":"CLIENT_CONNECTED","connId":"conn-49","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":316797,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.396327600Z","event":"CLIENT_CONNECTED","connId":"conn-16","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":387858,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.396327600Z","event":"CLIENT_CONNECTED","connId":"conn-73","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":266763,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.396327600Z","event":"CLIENT_CONNECTED","connId":"conn-96","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":255989,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.406852400Z","event":"CLIENT_CONNECTED","connId":"conn-92","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":276512,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.409865900Z","event":"CLIENT_CONNECTED","connId":"conn-85","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":279218,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.409865900Z","event":"CLIENT_CONNECTED","connId":"conn-29","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":391340,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.409865900Z","event":"CLIENT_CONNECTED","connId":"conn-90","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":278486,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.410863300Z","event":"CLIENT_CONNECTED","connId":"conn-22","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":401767,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.411864200Z","event":"CLIENT_CONNECTED","connId":"conn-74","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":282195,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.411864200Z","event":"CLIENT_CONNECTED","connId":"conn-53","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":297326,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.411864200Z","event":"CLIENT_CONNECTED","connId":"conn-9","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":429343,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.412865600Z","event":"CLIENT_CONNECTED","connId":"conn-87","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":282437,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:28.412865600Z","event":"CLIENT_CONNECTED","connId":"conn-39","maskedIp":"127.0.x.x","executor":"FIXED","processingMicros":317385,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:58.893505100Z","event":"SERVER_STARTED","connId":"server","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":0,"detail":"port=21879,executor=VIRTUAL"}
+{"timestamp":"2026-12-07T04:59:58.892505400Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":7.51,"heapMb":17.0,"platformThreads":9,"activeConnections":0}
+{"timestamp":"2026-12-07T04:59:59.462291300Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":53.82,"heapMb":63.64,"platformThreads":30,"activeConnections":194}
+{"timestamp":"2026-12-07T04:59:59.656886900Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":53.82,"heapMb":95.64,"platformThreads":30,"activeConnections":340}
+{"timestamp":"2026-12-07T04:59:59.854209800Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":53.82,"heapMb":30.68,"platformThreads":30,"activeConnections":454}
+{"timestamp":"2026-12-07T05:00:00.230158300Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":71.46,"heapMb":92.68,"platformThreads":30,"activeConnections":705}
+{"timestamp":"2026-12-07T05:00:00.428985100Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":71.46,"heapMb":58.5,"platformThreads":30,"activeConnections":997}
+{"timestamp":"2026-12-07T05:00:00.549251200Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":71.46,"heapMb":77.5,"platformThreads":30,"activeConnections":1081}
+{"timestamp":"2026-12-07T05:00:00.627829Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":71.46,"heapMb":89.5,"platformThreads":30,"activeConnections":1132}
+{"timestamp":"2026-12-07T05:00:00.695874800Z","event":"METRICS_SNAPSHOT","connId":"server","maskedIp":"0.0.x.x","executor":"VIRTUAL","cpuPct":61.27,"heapMb":98.5,"platformThreads":30,"activeConnections":1174}
+{"timestamp":"2026-12-07T04:59:59.136113600Z","event":"CLIENT_CONNECTED","connId":"conn-9","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":189133,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.137109100Z","event":"CLIENT_CONNECTED","connId":"conn-33","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":44040,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.138112100Z","event":"CLIENT_CONNECTED","connId":"conn-5","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":196362,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.138112100Z","event":"CLIENT_CONNECTED","connId":"conn-4","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":201412,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.138112100Z","event":"CLIENT_CONNECTED","connId":"conn-17","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":129813,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.138112100Z","event":"CLIENT_CONNECTED","connId":"conn-7","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":196097,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.139109100Z","event":"CLIENT_CONNECTED","connId":"conn-13","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":191011,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.139109100Z","event":"CLIENT_CONNECTED","connId":"conn-15","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":182718,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.139109100Z","event":"CLIENT_CONNECTED","connId":"conn-21","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":57074,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.139109100Z","event":"CLIENT_CONNECTED","connId":"conn-6","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":197362,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.140111200Z","event":"CLIENT_CONNECTED","connId":"conn-29","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":55572,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.140111200Z","event":"CLIENT_CONNECTED","connId":"conn-26","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":57373,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.140111200Z","event":"CLIENT_CONNECTED","connId":"conn-25","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":57767,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.140111200Z","event":"CLIENT_CONNECTED","connId":"conn-19","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":131646,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.140111200Z","event":"CLIENT_CONNECTED","connId":"conn-2","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":203677,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.140111200Z","event":"CLIENT_CONNECTED","connId":"conn-11","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":192924,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.146294800Z","event":"CLIENT_CONNECTED","connId":"conn-36","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":52640,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.142110700Z","event":"CLIENT_CONNECTED","connId":"conn-28","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":57675,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.148136600Z","event":"CLIENT_CONNECTED","connId":"conn-14","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":199654,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.148136600Z","event":"CLIENT_CONNECTED","connId":"conn-23","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":65397,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.148136600Z","event":"CLIENT_CONNECTED","connId":"conn-37","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":53738,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.148136600Z","event":"CLIENT_CONNECTED","connId":"conn-16","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":189441,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.148136600Z","event":"CLIENT_CONNECTED","connId":"conn-27","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":65972,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.148136600Z","event":"CLIENT_CONNECTED","connId":"conn-20","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":139167,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.149147400Z","event":"CLIENT_CONNECTED","connId":"conn-1","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":212188,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.142110700Z","event":"CLIENT_CONNECTED","connId":"conn-10","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":194440,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.149147400Z","event":"CLIENT_CONNECTED","connId":"conn-32","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":58286,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.142110700Z","event":"CLIENT_CONNECTED","connId":"conn-24","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":59550,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.213474600Z","event":"CLIENT_CONNECTED","connId":"conn-35","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":119842,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.213474600Z","event":"CLIENT_CONNECTED","connId":"conn-41","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":114881,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.214471500Z","event":"CLIENT_CONNECTED","connId":"conn-31","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":126199,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.214471500Z","event":"CLIENT_CONNECTED","connId":"conn-12","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":266692,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.215469800Z","event":"CLIENT_CONNECTED","connId":"conn-30","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":131602,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.216473100Z","event":"CLIENT_CONNECTED","connId":"conn-34","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":122692,"detail":"tls_ready"}
+{"timestamp":"2026-12-07T04:59:59.216473100Z","event":"CLIENT_CONNECTED","connId":"conn-22","maskedIp":"127.0.x.x","executor":"VIRTUAL","processingMicros":134445,"detail":"tls_ready"}

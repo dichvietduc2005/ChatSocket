@@ -99,4 +99,14 @@ public class SSLUtil {
         SSLServerSocket serverSocket = (SSLServerSocket) factory.createServerSocket(port);
         return serverSocket;
     }
+
+    /**
+     * Tạo SSLServerSocket từ SSLContext với cấu hình backlog và reuseAddress.
+     */
+    public static SSLServerSocket createSSLServerSocket(int port, int backlog, SSLContext sslContext) throws Exception {
+        SSLServerSocketFactory factory = sslContext.getServerSocketFactory();
+        SSLServerSocket serverSocket = (SSLServerSocket) factory.createServerSocket(port, backlog);
+        serverSocket.setReuseAddress(true);
+        return serverSocket;
+    }
 }
