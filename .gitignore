@@ -45,3 +45,4 @@ server.cer
 *.bak
 *.old
 .server_files/
+logs/
