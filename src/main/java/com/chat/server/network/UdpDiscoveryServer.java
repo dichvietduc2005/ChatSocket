@@ -23,16 +23,22 @@ public final class UdpDiscoveryServer implements AutoCloseable {
 
     private final int chatPort;
     private final Inet4Address localAddress;
+    private final int discoveryPort;
     private MulticastSocket socket;
     private ScheduledExecutorService replies;
     private Thread worker;
 
     public UdpDiscoveryServer(int chatPort, Inet4Address localAddress) {
+        this(chatPort, localAddress, NetworkConstants.UDP_DISCOVERY_PORT);
+    }
+
+    public UdpDiscoveryServer(int chatPort, Inet4Address localAddress, int discoveryPort) {
         if (chatPort < 1 || chatPort > 65535) {
             throw new IllegalArgumentException("Discovery requires the bound chat port");
         }
         this.chatPort = chatPort;
         this.localAddress = localAddress;
+        this.discoveryPort = discoveryPort > 0 ? discoveryPort : NetworkConstants.UDP_DISCOVERY_PORT;
     }
 
     public synchronized void start() throws IOException {
@@ -41,8 +47,7 @@ public final class UdpDiscoveryServer implements AutoCloseable {
         }
         close();
 
-        var group = new InetSocketAddress(NetworkConstants.DISCOVERY_MULTICAST_ADDRESS,
-                NetworkConstants.UDP_DISCOVERY_PORT);
+        var group = new InetSocketAddress(NetworkConstants.DISCOVERY_MULTICAST_ADDRESS, discoveryPort);
         MulticastSocket listener = new MulticastSocket(null);
         try {
             listener.setReuseAddress(false);
@@ -68,7 +73,7 @@ public final class UdpDiscoveryServer implements AutoCloseable {
             throw e;
         }
         System.out.printf("UDP Discovery Server started on %s:%d%n",
-                NetworkConstants.DISCOVERY_MULTICAST_ADDRESS, NetworkConstants.UDP_DISCOVERY_PORT);
+                NetworkConstants.DISCOVERY_MULTICAST_ADDRESS, discoveryPort);
     }
 
     private void listen(MulticastSocket listener, ScheduledExecutorService scheduler) {

@@ -69,9 +69,6 @@ import javafx.stage.StageStyle;
 public class ClientMain extends Application {
 
     // --- CẤU HÌNH ---
-    private static final String SERVER_HOST = "localhost";
-    private static final int SERVER_PORT = 8889; // SSL/TLS Port
-    private static final String UPLOAD_API_URL = "http://localhost:8080/upload";
     private static final String CHAT_GENERAL_KEY = "📢 CHAT TỔNG";
 
     // --- UI COMPONENTS ---
@@ -89,8 +86,9 @@ public class ClientMain extends Application {
     private Set<String> currentOnlineSet = new HashSet<>();
     private String currentReceiver = null; 
     private Map<String, String> userIpMap = new HashMap<>();
-    private String serverHost = SERVER_HOST;
-    private int serverPort = SERVER_PORT;
+    private String serverHost = NetworkConstants.DEFAULT_CLIENT_HOST;
+    private int serverPort = NetworkConstants.TCP_SSL_PORT;
+    private String uploadApiUrl;
     
     // --- NETWORK ---
     private volatile SSLSocket sslSocket;
@@ -109,6 +107,7 @@ public class ClientMain extends Application {
     @Override
     public void start(Stage primaryStage) {
         this.mainStage = primaryStage;
+        loadRuntimeConfig();
 
         // 1. Dialog Login với hiển thị IP/Port
         Dialog<String> dialog = new Dialog<>();
@@ -167,11 +166,12 @@ public class ClientMain extends Application {
         if (result.isPresent() && !result.get().trim().isEmpty()) {
             username = result.get().trim();
             userEmail = emailField.getText().trim(); // [MỚI] Lưu email
-            serverHost = ipField.getText().trim().isEmpty() ? SERVER_HOST : ipField.getText().trim();
-            try {
-                serverPort = Integer.parseInt(portField.getText().trim());
-            } catch (NumberFormatException ex) {
-                serverPort = SERVER_PORT;
+            serverHost = ipField.getText().trim().isEmpty()
+                    ? NetworkConstants.DEFAULT_CLIENT_HOST
+                    : ipField.getText().trim();
+            serverPort = parseValidPort(portField.getText(), NetworkConstants.TCP_SSL_PORT);
+            if (uploadApiUrl == null || uploadApiUrl.isBlank()) {
+                uploadApiUrl = "http://" + serverHost + ":" + NetworkConstants.HTTP_FILE_PORT + "/upload";
             }
         } else {
             return;
@@ -364,7 +364,11 @@ public class ClientMain extends Application {
                         if (msg.getOpCode() == OpCode.USER_LIST) {
                             updateUserList(msg.getContent());
                         } 
-                        else if (msg.getOpCode() == OpCode.CHAT_GROUP) {
+                        else if (msg.getOpCode() == OpCode.CHAT_GROUP
+                                || msg.getOpCode() == OpCode.LEFT
+                                || msg.getOpCode() == OpCode.JOIN_ROOM
+                                || msg.getOpCode() == OpCode.LEAVE_ROOM
+                                || msg.getOpCode() == OpCode.ERROR) {
                             Platform.runLater(() -> addMessageToConversation(CHAT_GENERAL_KEY, msg));
                         }
                         else if (msg.getOpCode() == OpCode.CHAT_MSG) {
@@ -485,8 +489,11 @@ public class ClientMain extends Application {
         FileChooser fileChooser = new FileChooser();
         File selectedFile = fileChooser.showOpenDialog(stage);
         if (selectedFile != null) {
+            String targetUploadUrl = (uploadApiUrl != null && !uploadApiUrl.isBlank())
+                    ? uploadApiUrl
+                    : "http://" + serverHost + ":" + NetworkConstants.HTTP_FILE_PORT + "/upload";
             new Thread(() -> {
-                String fileUrl = HttpUploadClient.uploadFile(selectedFile, UPLOAD_API_URL);
+                String fileUrl = HttpUploadClient.uploadFile(selectedFile, targetUploadUrl);
                 Platform.runLater(() -> {
                     if (fileUrl != null) {
                         try {
@@ -622,6 +629,43 @@ public class ClientMain extends Application {
             alert.setContentText(message);
             alert.showAndWait();
         });
+    }
+
+    private void loadRuntimeConfig() {
+        String envHost = System.getenv("CHAT_HOST");
+        if (envHost != null && !envHost.isBlank()) {
+            serverHost = envHost.trim();
+        }
+        serverPort = parseValidPort(System.getenv("CHAT_PORT"), serverPort);
+        String envUpload = System.getenv("CHAT_UPLOAD_URL");
+        if (envUpload != null && !envUpload.isBlank()) {
+            uploadApiUrl = envUpload.trim();
+        }
+        if (getParameters() != null) {
+            var rawArgs = getParameters().getRaw();
+            for (int i = 0; i < rawArgs.size(); i++) {
+                String arg = rawArgs.get(i);
+                if ("--host".equals(arg) && i + 1 < rawArgs.size()) {
+                    serverHost = rawArgs.get(++i).trim();
+                } else if ("--port".equals(arg) && i + 1 < rawArgs.size()) {
+                    serverPort = parseValidPort(rawArgs.get(++i), serverPort);
+                } else if ("--upload-url".equals(arg) && i + 1 < rawArgs.size()) {
+                    uploadApiUrl = rawArgs.get(++i).trim();
+                }
+            }
+        }
+    }
+
+    private static int parseValidPort(String raw, int fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            int parsed = Integer.parseInt(raw.trim());
+            return (parsed >= 1 && parsed <= 65535) ? parsed : fallback;
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
     }
 
     public static void main(String[] args) {

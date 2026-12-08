@@ -21,9 +21,24 @@ class ServerStartupIntegrationTest {
         try (var available = new ServerSocket(0)) {
             port = available.getLocalPort();
         }
-        var config = new ServerConfig("0.0.0.0", port, ServerConfig.ExecutorMode.VIRTUAL, 10, 100,
-                "server.jks", "changeme", temp.resolve("events.jsonl"), temp.resolve("metrics.json"),
-                false, true, false, 0);
+        var config = ServerConfig.builder()
+                .host("0.0.0.0")
+                .port(port)
+                .executorMode(ServerConfig.ExecutorMode.VIRTUAL)
+                .fixedThreads(10)
+                .backlog(100)
+                .keystorePath("server.jks")
+                .keystorePassword("changeme")
+                .jsonLogPath(temp.resolve("events.jsonl"))
+                .metricsOutPath(temp.resolve("metrics.json"))
+                .loadTest(false)
+                .disableEmail(true)
+                .enableUdpDiscovery(true)
+                .enableMulticastAdmin(true)
+                .enableCensorBot(true)
+                .enableHttpFile(true)
+                .enableWebSocket(true)
+                .build();
 
         try (var blocker = new DatagramSocket(null)) {
             blocker.setReuseAddress(false);

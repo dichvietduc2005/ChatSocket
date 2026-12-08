@@ -29,10 +29,17 @@ buildNumber.properties
 Thumbs.db
 desktop.ini
 
-# Keystore files (sensitive data - regenerate with create-keystore scripts)
+# Keystore and secret files (sensitive data - regenerate with create-keystore scripts)
 *.jks
 *.cer
 *.pk8
+*.key
+*.pfx
+*.p12
+*.pem
+*.crt
+.env
+.env.*
 server.jks
 client-truststore.jks
 server.cer
@@ -46,4 +53,5 @@ server.cer
 *.bak
 *.old
 .server_files/
+server_files/
 logs/

@@ -7,6 +7,7 @@ import com.chat.common.protocol.LanMulticast;
 import com.chat.common.protocol.NetworkWorker;
 import com.chat.server.config.ServerConfig;
 import com.chat.server.core.ServerHandler;
+import com.chat.server.core.ServerManager;
 import com.chat.server.logging.IpMasker;
 import com.chat.server.logging.ServerMetricsSampler;
 import com.chat.server.logging.StructuredJsonLogger;
@@ -15,9 +16,11 @@ import com.chat.server.network.MulticastAdminServer;
 import com.chat.server.network.UdpDiscoveryServer;
 import com.chat.server.network.WebSocketServer;
 
-import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -92,8 +95,14 @@ public class ServerMain {
     public static RunningServer startServer(ServerConfig config) throws Exception {
         StartupResources resources = new StartupResources();
         try {
-            var tls = SSLUtil.createServerSSLContext(config.keystorePath(), config.keystorePassword());
-            var listener = resources.add(SSLUtil.createSSLServerSocket(config.port(), config.backlog(), tls));
+            ServerSocket listener;
+            if (config.isPlainTcp()) {
+                listener = resources.add(createPlainServerSocket(config.host(), config.port(), config.backlog()));
+            } else {
+                var tls = SSLUtil.createServerSSLContext(config.keystorePath(), config.keystorePassword());
+                listener = resources.add(
+                        SSLUtil.createSSLServerSocket(config.host(), config.port(), config.backlog(), tls));
+            }
             int port = listener.getLocalPort();
 
             StructuredJsonLogger logger = config.jsonLogPath() == null ? null
@@ -105,15 +114,22 @@ public class ServerMain {
             if (config.isLoadTest()) {
                 System.out.println(">>> LOAD-TEST MODE ACTIVE (executor=" + config.executorMode()
                         + ", backlog=" + config.backlog() + ") <<<");
-            } else {
-                startAuxiliaryServices(resources);
-                resources.add(new UdpDiscoveryServer(port, LanMulticast.configuredAddress())).start();
+            }
+            if (config.isEnableCensorBot() || config.isEnableHttpFile() || config.isEnableWebSocket()) {
+                startAuxiliaryServices(resources, config);
+            }
+            if (config.isEnableUdpDiscovery()) {
+                resources.add(new UdpDiscoveryServer(
+                        port, LanMulticast.configuredAddress(), config.udpDiscoveryPort())).start();
+            }
+            if (config.isEnableMulticastAdmin()) {
                 String privateKeyFile = System.getenv("CHAT_ADMIN_PRIVATE_KEY_FILE");
                 if (privateKeyFile != null && !privateKeyFile.isBlank()) {
                     String ttlSetting = System.getenv("CHAT_ADMIN_MULTICAST_TTL");
                     int ttl = ttlSetting == null || ttlSetting.isBlank() ? 1 : Integer.parseInt(ttlSetting.strip());
                     var signingKey = AdminSigningKeys.readPrivateKey(Path.of(privateKeyFile));
-                    admin = resources.add(new MulticastAdminServer(signingKey, ttl));
+                    admin = resources.add(new MulticastAdminServer(
+                            signingKey, ttl, config.multicastAddress(), config.multicastPort()));
                     admin.start();
                 } else {
                     System.out.println("Admin multicast is disabled. Set CHAT_ADMIN_PRIVATE_KEY_FILE to enable it.");
@@ -122,7 +138,17 @@ public class ServerMain {
 
             ExecutorService pool = resources.add(config.executorMode() == ServerConfig.ExecutorMode.FIXED
                     ? Executors.newFixedThreadPool(config.fixedThreads()) : Executors.newVirtualThreadPerTaskExecutor());
-            var server = new RunningServer(listener, resources, pool, logger, sampler, admin, config.executorMode());
+            var server = new RunningServer(
+                    listener,
+                    resources,
+                    pool,
+                    logger,
+                    sampler,
+                    admin,
+                    config.host(),
+                    config.isPlainTcp(),
+                    config.executorMode()
+            );
             if (logger != null) {
                 logger.logEvent("SERVER_STARTED", "server", config.host(), 0L,
                         "port=" + port + ",executor=" + config.executorMode().name());
@@ -142,15 +168,41 @@ public class ServerMain {
         }
     }
 
-    private static void startAuxiliaryServices(StartupResources resources) throws Exception {
-        var bot = CensorBotServer.start();
-        resources.add(() -> {
-            ServerHandler.closeCensorChannel();
-            bot.shutdownNow();
-            bot.awaitTermination(3, TimeUnit.SECONDS);
-        });
-        resources.add(new HttpFileServer()).start();
-        resources.add(new WebSocketServer()).startAndAwait();
+    private static ServerSocket createPlainServerSocket(String host, int port, int backlog) throws IOException {
+        ServerSocket serverSocket;
+        if (host == null || host.isBlank() || "0.0.0.0".equals(host.trim()) || "::".equals(host.trim())) {
+            serverSocket = new ServerSocket(port, backlog);
+        } else {
+            serverSocket = new ServerSocket(port, backlog, InetAddress.getByName(host.trim()));
+        }
+        try {
+            serverSocket.setReuseAddress(true);
+            return serverSocket;
+        } catch (IOException e) {
+            try {
+                serverSocket.close();
+            } catch (IOException cleanup) {
+                e.addSuppressed(cleanup);
+            }
+            throw e;
+        }
+    }
+
+    private static void startAuxiliaryServices(StartupResources resources, ServerConfig config) throws Exception {
+        if (config.isEnableCensorBot()) {
+            var bot = CensorBotServer.start(config.grpcPort());
+            resources.add(() -> {
+                ServerHandler.closeCensorChannel();
+                bot.shutdownNow();
+                bot.awaitTermination(3, TimeUnit.SECONDS);
+            });
+        }
+        if (config.isEnableHttpFile()) {
+            resources.add(new HttpFileServer(config.host(), config.httpFilePort())).start();
+        }
+        if (config.isEnableWebSocket()) {
+            resources.add(new WebSocketServer(config.host(), config.webSocketPort())).startAndAwait();
+        }
     }
 
     private static final class StartupResources implements AutoCloseable {
@@ -188,19 +240,27 @@ public class ServerMain {
 
     public static final class RunningServer implements AutoCloseable {
         private final int port;
-        private final SSLServerSocket listener;
+        private final ServerSocket listener;
         private final StartupResources resources;
         private final ExecutorService pool;
         private final StructuredJsonLogger logger;
         private final ServerMetricsSampler sampler;
         private final MulticastAdminServer admin;
         private final Thread acceptThread;
-        private final Set<SSLSocket> clients = ConcurrentHashMap.newKeySet();
+        private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
         private final AtomicBoolean closed = new AtomicBoolean();
 
-        private RunningServer(SSLServerSocket listener, StartupResources resources, ExecutorService pool,
-                              StructuredJsonLogger logger, ServerMetricsSampler sampler, MulticastAdminServer admin,
-                              ServerConfig.ExecutorMode mode) {
+        private RunningServer(
+                ServerSocket listener,
+                StartupResources resources,
+                ExecutorService pool,
+                StructuredJsonLogger logger,
+                ServerMetricsSampler sampler,
+                MulticastAdminServer admin,
+                String host,
+                boolean plainTcp,
+                ServerConfig.ExecutorMode mode
+        ) {
             this.port = listener.getLocalPort();
             this.listener = listener;
             this.resources = resources;
@@ -208,20 +268,26 @@ public class ServerMain {
             this.logger = logger;
             this.sampler = sampler;
             this.admin = admin;
-            acceptThread = Thread.ofPlatform().name("ssl-accept-thread").priority(Thread.MAX_PRIORITY)
-                    .unstarted(() -> accept(mode));
+            String transport = plainTcp ? "TCP" : "SSL/TLS";
+            acceptThread = Thread.ofPlatform().name("chat-accept-thread").priority(Thread.MAX_PRIORITY)
+                    .unstarted(() -> accept(transport, host, mode));
         }
 
-        private void accept(ServerConfig.ExecutorMode mode) {
-            System.out.println("[Service] SSL/TLS Chat Server is running on port " + port + " (executor=" + mode + ")");
+        private void accept(String transport, String host, ServerConfig.ExecutorMode mode) {
+            System.out.println("[Service] " + transport + " Chat Server is running on "
+                    + host + ":" + port + " (executor=" + mode + ")");
             while (!closed.get()) {
                 try {
-                    SSLSocket client = (SSLSocket) listener.accept();
+                    Socket client = listener.accept();
                     clients.add(client);
                     try {
                         pool.execute(() -> {
                             try {
-                                new ServerHandler(client).run();
+                                if (client instanceof SSLSocket sslClient) {
+                                    new ServerHandler(sslClient).run();
+                                } else {
+                                    new ServerHandler(client).run();
+                                }
                             } finally {
                                 closeClient(client);
                             }
@@ -234,13 +300,13 @@ public class ServerMain {
                     }
                 } catch (IOException e) {
                     if (!closed.get()) {
-                        System.err.println("Error accepting SSL client: " + IpMasker.maskSensitiveText(e.getMessage()));
+                        System.err.println("Error accepting client: " + IpMasker.maskSensitiveText(e.getMessage()));
                     }
                 }
             }
         }
 
-        private void closeClient(SSLSocket client) {
+        private void closeClient(Socket client) {
             try {
                 client.close();
             } catch (IOException e) {
@@ -266,10 +332,11 @@ public class ServerMain {
             try {
                 listener.close();
             } catch (IOException e) {
-                System.err.println("Could not close TLS listener: " + IpMasker.maskSensitiveText(e.getMessage()));
+                System.err.println("Could not close listener: " + IpMasker.maskSensitiveText(e.getMessage()));
             }
             NetworkWorker.awaitExit(acceptThread);
             clients.forEach(this::closeClient);
+            ServerManager.resetState();
             pool.shutdownNow();
             if (logger != null) {
                 logger.logEvent("SERVER_STOPPED", "server", "0.0.0.0", 0L, "port=" + port);

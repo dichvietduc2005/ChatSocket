@@ -1,5 +1,6 @@
 package com.chat.server.network;
 
+import com.chat.common.protocol.NetworkConstants;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
 
@@ -11,12 +12,24 @@ import java.util.concurrent.TimeUnit;
 
 public class WebSocketServer extends org.java_websocket.server.WebSocketServer implements AutoCloseable {
 
-    private static final int PORT = 8887; // Port riêng cho WebSocket
+    private final int port;
     private static volatile WebSocketServer instance;
     private final CompletableFuture<Void> ready = new CompletableFuture<>();
 
     public WebSocketServer() {
-        super(new InetSocketAddress(PORT));
+        this(NetworkConstants.DEFAULT_HOST, NetworkConstants.WEBSOCKET_PORT);
+    }
+
+    public WebSocketServer(String host, int port) {
+        super(createAddress(host, port > 0 ? port : NetworkConstants.WEBSOCKET_PORT));
+        this.port = port > 0 ? port : NetworkConstants.WEBSOCKET_PORT;
+    }
+
+    private static InetSocketAddress createAddress(String host, int port) {
+        if (host == null || host.isBlank() || NetworkConstants.DEFAULT_HOST.equals(host.trim())) {
+            return new InetSocketAddress(port);
+        }
+        return new InetSocketAddress(host.trim(), port);
     }
 
     public void startAndAwait() throws Exception {
@@ -33,7 +46,6 @@ public class WebSocketServer extends org.java_websocket.server.WebSocketServer i
         stop(1000);
     }
 
-    // --- CÁC HÀM OVERRIDE CỦA THƯ VIỆN ---
     @Override
     public void onOpen(WebSocket conn, ClientHandshake handshake) {
         System.out.println("[WebSocket] New monitor connected: " + conn.getRemoteSocketAddress());
@@ -59,12 +71,12 @@ public class WebSocketServer extends org.java_websocket.server.WebSocketServer i
     @Override
     public void onStart() {
         ready.complete(null);
-        System.out.println("[WebSocket] Log Server started on port " + PORT);
+        System.out.println("[WebSocket] Log Server started on port " + port);
     }
 
-    // --- HÀM STATIC ĐỂ GỬI LOG TỪ BẤT KỲ ĐÂU ---
     /**
      * Gửi log tới tất cả các trình duyệt đang mở trang theo dõi.
+     *
      * @param message Nội dung log
      */
     public static void broadcastLog(String message) {
@@ -72,8 +84,6 @@ public class WebSocketServer extends org.java_websocket.server.WebSocketServer i
         if (active != null) {
             String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
             String logMsg = String.format("[%s] %s", time, message);
-            
-            // Gửi tới tất cả client đang kết nối
             active.broadcast(logMsg);
         }
     }

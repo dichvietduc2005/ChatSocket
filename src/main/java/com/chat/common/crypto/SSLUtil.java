@@ -9,6 +9,7 @@ import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.security.KeyStore;
 import java.security.SecureRandom;
@@ -132,7 +133,22 @@ public final class SSLUtil {
     }
 
     public static SSLServerSocket createSSLServerSocket(int port, int backlog, SSLContext context) throws IOException {
-        SSLServerSocket socket = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(port, backlog);
+        return createSSLServerSocket(null, port, backlog, context);
+    }
+
+    public static SSLServerSocket createSSLServerSocket(
+            String host,
+            int port,
+            int backlog,
+            SSLContext context
+    ) throws IOException {
+        SSLServerSocket socket;
+        if (host == null || host.isBlank() || "0.0.0.0".equals(host.trim()) || "::".equals(host.trim())) {
+            socket = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(port, backlog);
+        } else {
+            InetAddress bindAddr = InetAddress.getByName(host.trim());
+            socket = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(port, backlog, bindAddr);
+        }
         try {
             socket.setReuseAddress(true);
             return socket;
