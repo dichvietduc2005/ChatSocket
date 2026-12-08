@@ -1,95 +1,123 @@
 package com.chat.client.network;
 
-import java.io.IOException;
-import java.net.DatagramPacket;
-import java.net.InetAddress;
-import java.net.MulticastSocket;
-import java.util.function.Consumer;
-
+import com.chat.common.crypto.AdminSigningKeys;
 import com.chat.common.model.ChatMessage;
+import com.chat.common.protocol.AdminNotificationProtocol;
+import com.chat.common.protocol.LanMulticast;
 import com.chat.common.protocol.NetworkConstants;
+import com.chat.common.protocol.NetworkWorker;
 import com.chat.common.protocol.OpCode;
 
-import javafx.application.Platform;
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.Inet4Address;
+import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.PublicKey;
+import java.util.Objects;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
-/**
- * Lắng nghe thông báo Admin từ Multicast (230.0.0.1:9997)
- * Khi nhận được, gọi callback để hiển thị trên GUI
- */
-public class MulticastAdminListener {
-    private MulticastSocket multicastSocket;
-    private InetAddress multicastGroup;
-    private boolean isRunning = false;
-    private Thread listenerThread;
-    private Consumer<ChatMessage> onAdminMessageReceived;
+public final class MulticastAdminListener implements AutoCloseable {
+    private final AdminNotificationGate gate = new AdminNotificationGate();
 
-    public void start(Consumer<ChatMessage> callback) throws IOException {
-        this.onAdminMessageReceived = callback;
-        this.multicastSocket = new MulticastSocket(NetworkConstants.MULTICAST_PORT);
-        this.multicastGroup = InetAddress.getByName(NetworkConstants.MULTICAST_ADDRESS);
-        
-        multicastSocket.joinGroup(multicastGroup);
-        isRunning = true;
-
-        listenerThread = new Thread(this::listen);
-        listenerThread.setDaemon(true);
-        listenerThread.setName("MulticastAdminListener");
-        listenerThread.start();
-
-        System.out.println("[Admin Listener] Joined multicast group: " + NetworkConstants.MULTICAST_ADDRESS + 
-                         ":" + NetworkConstants.MULTICAST_PORT);
+    private record Session(MulticastSocket socket, Thread worker, Object dispatchMonitor) {
     }
 
-    private void listen() {
-        byte[] buffer = new byte[4096];
-        while (isRunning) {
-            try {
-                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-                multicastSocket.receive(packet);
+    private Session current;
 
-                String data = new String(packet.getData(), 0, packet.getLength());
-                System.out.println("[Admin] Raw data: " + data);
+    public void start(Executor dispatcher, Consumer<ChatMessage> callback) throws IOException {
+        String publicKeyFile = System.getenv("CHAT_ADMIN_PUBLIC_KEY_FILE");
+        if (publicKeyFile == null || publicKeyFile.isBlank()) {
+            throw new IOException("Set CHAT_ADMIN_PUBLIC_KEY_FILE to enable admin multicast");
+        }
+        try {
+            start(AdminSigningKeys.readPublicKey(Path.of(publicKeyFile)), LanMulticast.configuredAddress(),
+                    new InetSocketAddress(NetworkConstants.MULTICAST_ADDRESS, NetworkConstants.MULTICAST_PORT),
+                    dispatcher, callback);
+        } catch (GeneralSecurityException e) {
+            throw new IOException("Invalid admin public key", e);
+        }
+    }
 
-                // Format: "ADMIN:message content"
-                if (data.startsWith("ADMIN:")) {
-                    String content = data.substring(6); // Strip "ADMIN:" prefix
-                    
-                    // Tạo ChatMessage từ Admin
-                    ChatMessage adminMsg = new ChatMessage(
-                        OpCode.ADMIN_NOTIFICATION,
-                        "ADMIN",
-                        null,
-                        content
-                    );
-
-                    // Gọi callback trên JavaFX thread
-                    if (onAdminMessageReceived != null) {
-                        Platform.runLater(() -> onAdminMessageReceived.accept(adminMsg));
+    void start(PublicKey key, Inet4Address localAddress, InetSocketAddress group, Executor dispatcher,
+               Consumer<ChatMessage> callback) throws IOException {
+        Objects.requireNonNull(dispatcher);
+        Objects.requireNonNull(callback);
+        while (true) {
+            Session previous;
+            synchronized (this) {
+                previous = current;
+                if (previous == null || !previous.worker().isAlive()) {
+                    MulticastSocket socket = new MulticastSocket(group.getPort());
+                    try {
+                        LanMulticast.join(socket, group, localAddress);
+                        Object dispatchMonitor = new Object();
+                        Thread worker = Thread.ofPlatform().daemon().name("multicast-admin-listener")
+                                .unstarted(() -> listen(socket, key, dispatcher, callback, dispatchMonitor));
+                        current = new Session(socket, worker, dispatchMonitor);
+                        worker.start();
+                    } catch (IOException | RuntimeException e) {
+                        socket.close();
+                        throw e;
                     }
-
-                    System.out.println("[Admin] Received admin notification: " + content);
+                    return;
                 }
-            } catch (IOException e) {
-                if (isRunning) {
-                    System.err.println("[Admin Listener] Error: " + e.getMessage());
+
+                if (!previous.socket().isClosed()) {
+                    return;
+                }
+                if (previous.worker() == Thread.currentThread()) {
+                    throw new IllegalStateException("Cannot restart a multicast listener from its own callback");
                 }
             }
+            NetworkWorker.awaitExit(previous.worker());
         }
     }
 
-    public void stop() {
-        isRunning = false;
-        if (multicastSocket != null && !multicastSocket.isClosed()) {
-            try {
-                multicastSocket.leaveGroup(multicastGroup);
-                multicastSocket.close();
-            } catch (IOException e) {
-                System.err.println("[Admin Listener] Error closing socket: " + e.getMessage());
+    private void listen(MulticastSocket socket, PublicKey key, Executor dispatcher,
+                        Consumer<ChatMessage> callback, Object dispatchMonitor) {
+        byte[] buffer = new byte[AdminNotificationProtocol.MAX_PACKET_BYTES + 1];
+        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+        try {
+            while (!socket.isClosed()) {
+                packet.setLength(buffer.length);
+                socket.receive(packet);
+                long now = System.currentTimeMillis();
+                var notification = AdminNotificationProtocol.verify(key, buffer, packet.getLength(), now);
+                if (notification != null && gate.allowDisplay(notification, now, System.nanoTime())) {
+                    dispatcher.execute(() -> {
+                        synchronized (dispatchMonitor) {
+                            if (!socket.isClosed()) {
+                                callback.accept(new ChatMessage(OpCode.ADMIN_NOTIFICATION, "ADMIN", notification.text()));
+                            }
+                        }
+                    });
+                }
             }
+        } catch (IOException | GeneralSecurityException e) {
+            if (!socket.isClosed()) {
+                System.err.println("Multicast Admin Listener failed: " + e.getMessage());
+            }
+        } finally {
+            socket.close();
         }
-        if (listenerThread != null) {
-            listenerThread.interrupt();
+    }
+
+    @Override
+    public void close() {
+        Session stopped;
+        synchronized (this) {
+            stopped = current;
         }
-        System.out.println("[Admin Listener] Stopped");
+        if (stopped == null) {
+            return;
+        }
+        synchronized (stopped.dispatchMonitor()) {
+            stopped.socket().close();
+        }
+        NetworkWorker.awaitExit(stopped.worker());
     }
 }

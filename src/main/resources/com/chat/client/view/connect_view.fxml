@@ -18,7 +18,10 @@
             </font>
         </Label>
         <TextField fx:id="txtIp" promptText="Server IP" text="127.0.0.1" />
-        <TextField fx:id="txtPort" promptText="Port" text="8888" />
+        <TextField fx:id="txtPort" promptText="Port" text="8889" />
+        <VBox fx:id="discoveryRow" spacing="4">
+            <Label fx:id="lblDiscoveryStatus" wrapText="true" />
+        </VBox>
         <TextField fx:id="txtName" promptText="Nhập tên của bạn (Username)" />
         <Button fx:id="btnConnect" maxWidth="1.7976931348623157E308" mnemonicParsing="false" onAction="#handleConnect" style="-fx-background-color: #3498db; -fx-text-fill: white;" text="KẾT NỐI SERVER">
             <font>

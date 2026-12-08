@@ -16,8 +16,13 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Build & Test (Java 21)
-    runs-on: ubuntu-latest
+    name: Build & Test (Java 21, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout repository
@@ -30,39 +35,50 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Ensure SSL keystore & truststore for tests
+      - name: Generate test keystore and pinned certificate
+        shell: bash
         run: |
-          if [ ! -f server.jks ] || [ ! -f client-truststore.jks ]; then
-            keytool -genkeypair \
-              -alias chatserver \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 365 \
-              -keystore server.jks \
-              -storepass changeme \
-              -keypass changeme \
-              -dname "CN=ChatServer, OU=IT, O=ChatApp, L=HoChiMinh, ST=HCMC, C=VN" \
-              -noprompt
-            keytool -exportcert \
-              -alias chatserver \
-              -keystore server.jks \
-              -storepass changeme \
-              -file server.cer
-            keytool -importcert \
-              -alias chatserver \
-              -file server.cer \
-              -keystore client-truststore.jks \
-              -storepass changeme \
-              -noprompt
+          fixture_dir="$(mktemp -d)"
+          keytool -genkeypair \
+            -alias chatserver \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 7 \
+            -keystore "$fixture_dir/server.jks" \
+            -storepass changeme \
+            -keypass changeme \
+            -dname "CN=ChatSocket CI" \
+            -noprompt
+          keytool -exportcert \
+            -alias chatserver \
+            -keystore "$fixture_dir/server.jks" \
+            -storepass changeme \
+            -file "$fixture_dir/server.cer"
+          keytool -importcert \
+            -alias chatserver \
+            -file "$fixture_dir/server.cer" \
+            -keystore "$fixture_dir/client-truststore.jks" \
+            -storepass changeme \
+            -noprompt
+          cp "$fixture_dir/server.jks" "$fixture_dir/client-truststore.jks" .
+
+      - name: Build & run tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
           fi
+          xvfb-run -a mvn -B -ntp clean test
 
-      - name: Build & Run Tests
-        run: mvn -B clean test
+      - name: Build & run tests (Windows)
+        if: runner.os == 'Windows'
+        run: mvn -B -ntp clean test
 
-      - name: Upload Surefire test reports on failure
-        if: failure()
+      - name: Upload Surefire test reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-reports
+          name: surefire-reports-${{ runner.os }}
           path: target/surefire-reports
           if-no-files-found: ignore

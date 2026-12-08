@@ -23,18 +23,18 @@ Dự án chat đa tính năng với Socket Programming - Tất cả tính năng 
   - Phát âm thanh beep (800Hz)
   - UDP Unicast gửi trực tiếp đến IP đích
 
-### 3. UDP Broadcast Discovery ✅
-- **Port**: 9999
+### 3. UDP Multicast/Broadcast Discovery ✅
+- **Port**: 16001
 - **Features**:
   - Client tự động tìm server trên mạng LAN
-  - Server tự động phản hồi IP
-  - Tự động điền server address trong GUI
+  - Server phản hồi unicast với cổng TLS sau độ trễ ngẫu nhiên 0–300 ms
+  - Liệt kê server trong GUI, tối đa một lượt tìm mỗi 5 giây
 
 ### 4. UDP Multicast Admin ✅
 - **Address**: 230.0.0.1:9997
 - **Features**:
-  - Server gửi thông báo admin đến tất cả clients
-  - Hiển thị trong notification area
+  - Server gửi thông báo UTF-8 có chữ ký Ed25519, với TTL 1 hoặc 4
+  - Hiển thị thông báo khẩn cấp trong cửa sổ chat và bỏ qua gói phát lại
   - Console mode cho demo
 
 ### 5. SSL/TLS Encryption ✅
@@ -137,7 +137,7 @@ mvn javafx:run
 
 - ✅ TCP Chat (1-1 & Nhóm)
 - ✅ UDP Buzz (Rung + Âm thanh)
-- ✅ Broadcast Discovery
+- ✅ Multicast/Broadcast Discovery
 - ✅ Multicast Admin
 - ✅ SSL/TLS (Verified với Wireshark)
 - ✅ Multi-Client

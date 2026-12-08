@@ -7,11 +7,14 @@ import org.java_websocket.handshake.ClientHandshake;
 import java.net.InetSocketAddress;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
-public class WebSocketServer extends org.java_websocket.server.WebSocketServer {
+public class WebSocketServer extends org.java_websocket.server.WebSocketServer implements AutoCloseable {
 
     private final int port;
-    private static WebSocketServer instance;
+    private static volatile WebSocketServer instance;
+    private final CompletableFuture<Void> ready = new CompletableFuture<>();
 
     public WebSocketServer() {
         this(NetworkConstants.DEFAULT_HOST, NetworkConstants.WEBSOCKET_PORT);
@@ -20,7 +23,6 @@ public class WebSocketServer extends org.java_websocket.server.WebSocketServer {
     public WebSocketServer(String host, int port) {
         super(createAddress(host, port > 0 ? port : NetworkConstants.WEBSOCKET_PORT));
         this.port = port > 0 ? port : NetworkConstants.WEBSOCKET_PORT;
-        instance = this;
     }
 
     private static InetSocketAddress createAddress(String host, int port) {
@@ -30,7 +32,20 @@ public class WebSocketServer extends org.java_websocket.server.WebSocketServer {
         return new InetSocketAddress(host.trim(), port);
     }
 
-    // --- CÁC HÀM OVERRIDE CỦA THƯ VIỆN ---
+    public void startAndAwait() throws Exception {
+        start();
+        ready.get(5, TimeUnit.SECONDS);
+        instance = this;
+    }
+
+    @Override
+    public void close() throws InterruptedException {
+        if (instance == this) {
+            instance = null;
+        }
+        stop(1000);
+    }
+
     @Override
     public void onOpen(WebSocket conn, ClientHandshake handshake) {
         System.out.println("[WebSocket] New monitor connected: " + conn.getRemoteSocketAddress());
@@ -49,26 +64,27 @@ public class WebSocketServer extends org.java_websocket.server.WebSocketServer {
 
     @Override
     public void onError(WebSocket conn, Exception ex) {
+        ready.completeExceptionally(ex);
         System.err.println("[WebSocket] Error: " + ex.getMessage());
     }
 
     @Override
     public void onStart() {
+        ready.complete(null);
         System.out.println("[WebSocket] Log Server started on port " + port);
     }
 
-    // --- HÀM STATIC ĐỂ GỬI LOG TỪ BẤT KỲ ĐÂU ---
     /**
      * Gửi log tới tất cả các trình duyệt đang mở trang theo dõi.
+     *
      * @param message Nội dung log
      */
     public static void broadcastLog(String message) {
-        if (instance != null) {
+        WebSocketServer active = instance;
+        if (active != null) {
             String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
             String logMsg = String.format("[%s] %s", time, message);
-            
-            // Gửi tới tất cả client đang kết nối
-            instance.broadcast(logMsg); 
+            active.broadcast(logMsg);
         }
     }
 }

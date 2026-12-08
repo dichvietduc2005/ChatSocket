@@ -81,6 +81,19 @@ public class ServerHandler implements Runnable {
         return censorStub;
     }
 
+    public static void closeCensorChannel() {
+        CENSOR_INIT_LOCK.lock();
+        try {
+            if (censorChannel != null) {
+                censorChannel.shutdownNow();
+                censorChannel = null;
+                censorStub = null;
+            }
+        } finally {
+            CENSOR_INIT_LOCK.unlock();
+        }
+    }
+
     public ServerHandler(Socket socket) {
         this(socket, ServerConfig.current().sendQueueCapacity());
     }
