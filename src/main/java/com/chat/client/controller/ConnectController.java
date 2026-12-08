@@ -1,9 +1,9 @@
 package com.chat.client.controller;
 
 import com.chat.client.network.TcpClient;
-import com.chat.client.network.UdpDiscovery;
-import com.chat.common.protocol.NetworkConstants;
+import javafx.application.Platform;
 import javafx.event.ActionEvent;
+import javafx.event.EventHandler;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
@@ -11,7 +11,9 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
+import javafx.stage.WindowEvent;
 
 import java.io.IOException;
 
@@ -25,90 +27,96 @@ public class ConnectController {
     @FXML
     private Label lblStatus;
     @FXML
+    private Label lblDiscoveryStatus;
+    @FXML
     private Button btnConnect;
+    @FXML
+    private VBox discoveryRow;
+
+    private DiscoveryControls discovery;
 
     @FXML
     public void initialize() {
-        lblStatus.setText("Đang tìm Server trong mạng nội bộ...");
-        UdpDiscovery.discoverServer().thenAccept(serverAddr -> {
-            javafx.application.Platform.runLater(() -> {
-                if (serverAddr != null) {
-                    String[] parts = serverAddr.split(":");
-                    txtIp.setText(parts[0]);
-                    // Tự động dùng port SSL (8889) nếu discovery trả về port TCP (8888)
-                    if (parts.length > 1 && parts[1].equals(String.valueOf(NetworkConstants.TCP_PORT))) {
-                        txtPort.setText(String.valueOf(NetworkConstants.TCP_SSL_PORT));
-                        lblStatus.setText("Đã tìm thấy Server! (SSL/TLS)");
-                    } else {
-                        txtPort.setText(parts.length > 1 ? parts[1] : String.valueOf(NetworkConstants.TCP_SSL_PORT));
-                        lblStatus.setText("Đã tìm thấy Server!");
-                    }
-                } else {
-                    // Mặc định dùng SSL port
-                    txtPort.setText(String.valueOf(NetworkConstants.TCP_SSL_PORT));
-                    lblStatus.setText("Không tìm thấy Server tự động. Hãy nhập tay.");
-                }
-            });
-        });
+        discovery = new DiscoveryControls(txtIp, txtPort, lblDiscoveryStatus);
+        discoveryRow.getChildren().addFirst(discovery);
     }
 
     @FXML
     public void handleConnect(ActionEvent event) {
-        String ip = txtIp.getText();
-        String name = txtName.getText();
+        String ip = txtIp.getText().strip();
+        String name = txtName.getText().strip();
         int port;
-
         try {
-            port = Integer.parseInt(txtPort.getText());
-        } catch (NumberFormatException e) {
-            lblStatus.setText("Port phải là số!");
-            return;
-        }
-
-        if (name.isEmpty()) {
-            lblStatus.setText("Vui lòng nhập tên!");
-            return;
-        }
-
-        // Khởi tạo Client và kết nối
-        TcpClient client = new TcpClient();
-        
-        // Xác định có dùng SSL không (port 8889 = SSL, port 8888 = TCP thường)
-        boolean useSSL = (port == NetworkConstants.TCP_SSL_PORT);
-        
-        boolean connected = client.connect(ip, port, name, useSSL);
-
-        if (connected) {
-            try {
-                // Chuyển sang màn hình Chat
-                FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/chat/client/view/chat_view.fxml"));
-                Parent root = loader.load();
-
-                // Lấy ChatController để truyền đối tượng client sang
-                ChatController chatController = loader.getController();
-                chatController.setClient(client, name);
-
-                Stage stage = (Stage) btnConnect.getScene().getWindow();
-                stage.setScene(new Scene(root));
-                stage.setTitle("Chat Room - " + name);
-
-                // Kích hoạt các tính năng: UDP Buzz, Multicast
-                client.initBuzzListener(stage);
-                
-                // Lấy TextArea từ ChatController để hiển thị multicast notifications
-                javafx.scene.control.TextArea notificationArea = chatController.getNotificationArea();
-                if (notificationArea != null) {
-                    client.startMulticastListener(notificationArea);
-                } else {
-                    client.startMulticastListener(null); // Console mode
-                }
-
-            } catch (IOException e) {
-                e.printStackTrace();
-                lblStatus.setText("Lỗi tải giao diện Chat!");
+            port = Integer.parseInt(txtPort.getText().strip());
+            if (port < 1 || port > 65535) {
+                throw new NumberFormatException();
             }
-        } else {
-            lblStatus.setText("Không thể kết nối tới Server!");
+        } catch (NumberFormatException e) {
+            lblStatus.setText("Nhập cổng từ 1 đến 65535.");
+            return;
         }
+        if (name.isEmpty() || ip.isEmpty()) {
+            lblStatus.setText("Nhập địa chỉ server và tên hiển thị.");
+            return;
+        }
+
+        Scene loginScene = btnConnect.getScene();
+        Stage stage = (Stage) loginScene.getWindow();
+        TcpClient client = new TcpClient();
+        EventHandler<WindowEvent> cancel = hidden -> {
+            discovery.dispose();
+            client.closeConnection();
+        };
+        stage.addEventHandler(WindowEvent.WINDOW_HIDDEN, cancel);
+        btnConnect.setDisable(true);
+        lblStatus.setText("Đang kết nối TLS…");
+
+        Thread.ofVirtual().name("chat-client-connect").start(() -> {
+            try {
+                client.connect(ip, port, name);
+                Platform.runLater(() -> {
+                    stage.removeEventHandler(WindowEvent.WINDOW_HIDDEN, cancel);
+                    if (!stage.isShowing() || stage.getScene() != loginScene) {
+                        client.closeConnection();
+                        return;
+                    }
+                    openChat(stage, client, name);
+                });
+            } catch (Exception e) {
+                client.closeConnection();
+                Platform.runLater(() -> {
+                    stage.removeEventHandler(WindowEvent.WINDOW_HIDDEN, cancel);
+                    if (stage.isShowing() && stage.getScene() == loginScene) {
+                        lblStatus.setText("Kết nối TLS thất bại: " + e.getMessage());
+                        btnConnect.setDisable(false);
+                    }
+                });
+            }
+        });
+    }
+
+    private void openChat(Stage stage, TcpClient client, String name) {
+        Scene chatScene;
+        ChatController controller;
+        try {
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/chat/client/view/chat_view.fxml"));
+            Parent root = loader.load();
+            controller = loader.getController();
+            controller.setClient(client, name);
+            chatScene = new Scene(root);
+        } catch (IOException | RuntimeException e) {
+            client.closeConnection();
+            lblStatus.setText("Lỗi tải giao diện chat.");
+            btnConnect.setDisable(false);
+            return;
+        }
+
+        discovery.dispose();
+        stage.addEventHandler(WindowEvent.WINDOW_HIDDEN, e -> client.closeConnection());
+        stage.setScene(chatScene);
+        stage.setTitle("Chat Room - " + name);
+        client.initBuzzListener(stage);
+        client.startMulticastListener(controller.getNotificationArea());
+        client.startReceiving();
     }
 }

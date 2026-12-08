@@ -1,103 +1,138 @@
 package com.chat.server.network;
 
+import com.chat.common.protocol.DiscoveryProtocol;
+import com.chat.common.protocol.LanMulticast;
 import com.chat.common.protocol.NetworkConstants;
-import java.net.*;
+import com.chat.common.protocol.NetworkWorker;
+
 import java.io.IOException;
-import java.util.Collections;
+import java.net.DatagramPacket;
+import java.net.Inet4Address;
+import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
-public class UdpDiscoveryServer {
-    private DatagramSocket socket;
-    private Thread listenerThread;
-    private boolean isRunning = false;
-    private String serverIP;
+public final class UdpDiscoveryServer implements AutoCloseable {
+    private static final int MAX_PENDING_REPLIES = 128;
 
-    public void start() {
-        try {
-            socket = new DatagramSocket(NetworkConstants.UDP_DISCOVERY_PORT);
-            socket.setBroadcast(true);
+    private final int chatPort;
+    private final Inet4Address localAddress;
+    private final int discoveryPort;
+    private MulticastSocket socket;
+    private ScheduledExecutorService replies;
+    private Thread worker;
 
-            serverIP = getLocalNetworkIP();
-            if (serverIP == null) {
-                serverIP = "127.0.0.1";
-            }
-
-            isRunning = true;
-            listenerThread = new Thread(this::listenForDiscovery);
-            listenerThread.setDaemon(true);
-            listenerThread.start();
-
-            System.out.println("UDP Discovery Server started on port " +
-                             NetworkConstants.UDP_DISCOVERY_PORT);
-            System.out.println("Server IP: " + serverIP);
-        } catch (SocketException e) {
-            System.err.println("Failed to start UDP Discovery Server: " + e.getMessage());
-        }
+    public UdpDiscoveryServer(int chatPort, Inet4Address localAddress) {
+        this(chatPort, localAddress, NetworkConstants.UDP_DISCOVERY_PORT);
     }
 
-    private void listenForDiscovery() {
-        byte[] buffer = new byte[1024];
-
-        while (isRunning && !socket.isClosed()) {
-            try {
-                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-                socket.receive(packet);
-
-                String request = new String(packet.getData(), 0, packet.getLength()).trim();
-
-                if (NetworkConstants.DISCOVERY_REQUEST.equals(request)) {
-                    String response = NetworkConstants.DISCOVERY_RESPONSE;
-                    byte[] responseData = response.getBytes();
-
-                    DatagramPacket responsePacket = new DatagramPacket(
-                        responseData,
-                        responseData.length,
-                        packet.getAddress(),
-                        packet.getPort()
-                    );
-
-                    socket.send(responsePacket);
-                    System.out.println("Responded to discovery from " + packet.getAddress());
-                }
-            } catch (IOException e) {
-                if (isRunning) {
-                    System.err.println("Error in discovery server: " + e.getMessage());
-                }
-            }
+    public UdpDiscoveryServer(int chatPort, Inet4Address localAddress, int discoveryPort) {
+        if (chatPort < 1 || chatPort > 65535) {
+            throw new IllegalArgumentException("Discovery requires the bound chat port");
         }
+        this.chatPort = chatPort;
+        this.localAddress = localAddress;
+        this.discoveryPort = discoveryPort > 0 ? discoveryPort : NetworkConstants.UDP_DISCOVERY_PORT;
     }
 
-    private String getLocalNetworkIP() {
-        try {
-            try (DatagramSocket tempSocket = new DatagramSocket()) {
-                tempSocket.connect(InetAddress.getByName("8.8.8.8"), 10002);
-                return tempSocket.getLocalAddress().getHostAddress();
-            }
-        } catch (Exception e) {
-            try {
-                for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                    if (!ni.isLoopback() && ni.isUp()) {
-                        for (InetAddress addr : Collections.list(ni.getInetAddresses())) {
-                            if (addr instanceof Inet4Address) {
-                                return addr.getHostAddress();
-                            }
-                        }
-                    }
-                }
-            } catch (SocketException ex) {
-                System.err.println("Error getting network interfaces: " + ex.getMessage());
-            }
-        }
-        return null;
-    }
-
-    public void stop() {
-        isRunning = false;
+    public synchronized void start() throws IOException {
         if (socket != null && !socket.isClosed()) {
+            return;
+        }
+        close();
+
+        var group = new InetSocketAddress(NetworkConstants.DISCOVERY_MULTICAST_ADDRESS, discoveryPort);
+        MulticastSocket listener = new MulticastSocket(null);
+        try {
+            listener.setReuseAddress(false);
+            listener.bind(new InetSocketAddress(group.getPort()));
+            try {
+                LanMulticast.join(listener, group, localAddress);
+            } catch (IOException e) {
+                if (localAddress != null) {
+                    throw e;
+                }
+                System.err.println("Discovery multicast unavailable; listening for broadcast: " + e.getMessage());
+            }
+            var scheduler = Executors.newSingleThreadScheduledExecutor(
+                    Thread.ofPlatform().daemon().name("udp-discovery-replies").factory());
+            socket = listener;
+            replies = scheduler;
+            worker = Thread.ofPlatform().daemon().name("udp-discovery-listener")
+                    .unstarted(() -> listen(listener, scheduler));
+            worker.start();
+        } catch (IOException | RuntimeException e) {
+            listener.close();
+            close();
+            throw e;
+        }
+        System.out.printf("UDP Discovery Server started on %s:%d%n",
+                NetworkConstants.DISCOVERY_MULTICAST_ADDRESS, discoveryPort);
+    }
+
+    private void listen(MulticastSocket listener, ScheduledExecutorService scheduler) {
+        Set<InetSocketAddress> pending = ConcurrentHashMap.newKeySet();
+        var limiter = new DiscoveryRateLimiter();
+        byte[] buffer = new byte[DiscoveryProtocol.MAX_PACKET_BYTES + 1];
+        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+        try {
+            while (!listener.isClosed()) {
+                packet.setLength(buffer.length);
+                listener.receive(packet);
+                if (packet.getLength() > DiscoveryProtocol.MAX_PACKET_BYTES) {
+                    continue;
+                }
+                String nonce = DiscoveryProtocol.requestNonce(buffer, packet.getLength());
+                if (nonce == null || !limiter.allow(packet.getAddress(), System.nanoTime())) {
+                    continue;
+                }
+
+                var destination = new InetSocketAddress(packet.getAddress(), packet.getPort());
+                if (pending.size() < MAX_PENDING_REPLIES && pending.add(destination)) {
+                    scheduler.schedule(() -> reply(listener, pending, destination, nonce),
+                            ThreadLocalRandom.current().nextInt(301), TimeUnit.MILLISECONDS);
+                }
+            }
+        } catch (IOException | RejectedExecutionException e) {
+            if (!listener.isClosed()) {
+                System.err.println("UDP Discovery Server failed: " + e.getMessage());
+            }
+        } finally {
+            listener.close();
+            scheduler.shutdownNow();
+        }
+    }
+
+    private void reply(MulticastSocket listener, Set<InetSocketAddress> pending, InetSocketAddress destination,
+                       String nonce) {
+        try {
+            byte[] response = DiscoveryProtocol.response(chatPort, nonce);
+            listener.send(new DatagramPacket(response, response.length, destination));
+        } catch (IOException e) {
+            if (!listener.isClosed()) {
+                System.err.println("Failed to reply to discovery request: " + e.getMessage());
+            }
+        } finally {
+            pending.remove(destination);
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        if (socket != null) {
             socket.close();
+            replies.shutdownNow();
+            NetworkWorker.awaitExit(worker);
+            replies.close();
+            socket = null;
+            replies = null;
+            worker = null;
         }
-        if (listenerThread != null) {
-            listenerThread.interrupt();
-        }
-        System.out.println("UDP Discovery Server stopped");
     }
 }

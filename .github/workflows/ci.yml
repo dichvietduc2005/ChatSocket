@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (Java 21, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Generate test keystore and pinned certificate
+        shell: bash
+        run: |
+          fixture_dir="$(mktemp -d)"
+          keytool -genkeypair \
+            -alias chatserver \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 7 \
+            -keystore "$fixture_dir/server.jks" \
+            -storepass changeme \
+            -keypass changeme \
+            -dname "CN=ChatSocket CI" \
+            -noprompt
+          keytool -exportcert \
+            -alias chatserver \
+            -keystore "$fixture_dir/server.jks" \
+            -storepass changeme \
+            -file "$fixture_dir/server.cer"
+          keytool -importcert \
+            -alias chatserver \
+            -file "$fixture_dir/server.cer" \
+            -keystore "$fixture_dir/client-truststore.jks" \
+            -storepass changeme \
+            -noprompt
+          cp "$fixture_dir/server.jks" "$fixture_dir/client-truststore.jks" .
+
+      - name: Build & run tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+          xvfb-run -a mvn -B -ntp clean test
+
+      - name: Build & run tests (Windows)
+        if: runner.os == 'Windows'
+        run: mvn -B -ntp clean test
+
+      - name: Upload Surefire test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports-${{ runner.os }}
+          path: target/surefire-reports
+          if-no-files-found: ignore

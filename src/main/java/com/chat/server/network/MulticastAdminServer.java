@@ -1,89 +1,77 @@
 package com.chat.server.network;
 
+import com.chat.common.protocol.AdminNotificationProtocol;
+import com.chat.common.protocol.LanMulticast;
 import com.chat.common.protocol.NetworkConstants;
-import java.net.*;
-import java.io.IOException;
-import java.util.Scanner;
 
-public class MulticastAdminServer {
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.InetAddress;
+import java.net.MulticastSocket;
+import java.net.NetworkInterface;
+import java.security.GeneralSecurityException;
+import java.security.PrivateKey;
+import java.util.Objects;
+
+public final class MulticastAdminServer implements AutoCloseable {
+    private final PrivateKey signingKey;
+    private final int ttl;
+    private final String multicastAddress;
+    private final int multicastPort;
     private MulticastSocket socket;
     private InetAddress multicastGroup;
-    private boolean isRunning = false;
-    private Thread senderThread;
 
-    public void start() {
-        try {
-            socket = new MulticastSocket();
-            multicastGroup = InetAddress.getByName(NetworkConstants.MULTICAST_ADDRESS);
-
-            isRunning = true;
-            System.out.println("Multicast Admin Server started");
-            System.out.println("Multicast address: " + NetworkConstants.MULTICAST_ADDRESS +
-                             ":" + NetworkConstants.MULTICAST_PORT);
-            System.out.println("Type messages to broadcast to all clients (type 'exit' to stop):");
-
-            senderThread = new Thread(this::sendAdminMessages);
-            senderThread.setDaemon(true);
-            senderThread.start();
-
-        } catch (IOException e) {
-            System.err.println("Failed to start Multicast Admin Server: " + e.getMessage());
-        }
+    public MulticastAdminServer(PrivateKey signingKey, int ttl) {
+        this(signingKey, ttl, NetworkConstants.MULTICAST_ADDRESS, NetworkConstants.MULTICAST_PORT);
     }
 
-    public void sendAdminNotification(String message) {
-        if (!isRunning || socket == null || socket.isClosed()) {
-            System.err.println("Multicast server is not running");
+    public MulticastAdminServer(PrivateKey signingKey, int ttl, String multicastAddress, int multicastPort) {
+        this.signingKey = Objects.requireNonNull(signingKey);
+        if (ttl != 1 && ttl != 4) {
+            throw new IllegalArgumentException("CHAT_ADMIN_MULTICAST_TTL must be 1 or 4");
+        }
+        this.ttl = ttl;
+        this.multicastAddress = (multicastAddress == null || multicastAddress.isBlank())
+                ? NetworkConstants.MULTICAST_ADDRESS
+                : multicastAddress.trim();
+        this.multicastPort = multicastPort > 0 ? multicastPort : NetworkConstants.MULTICAST_PORT;
+    }
+
+    public synchronized void start() throws IOException {
+        if (socket != null) {
             return;
         }
 
+        var address = LanMulticast.configuredAddress();
+        multicastGroup = InetAddress.getByName(multicastAddress);
+        MulticastSocket sender = new MulticastSocket();
         try {
-            String notification = "ADMIN:" + message;
-            byte[] data = notification.getBytes();
-
-            DatagramPacket packet = new DatagramPacket(
-                data,
-                data.length,
-                multicastGroup,
-                NetworkConstants.MULTICAST_PORT
-            );
-
-            socket.send(packet);
-            System.out.println("Sent admin notification: " + message);
-        } catch (IOException e) {
-            System.err.println("Failed to send admin notification: " + e.getMessage());
-        }
-    }
-
-    private void sendAdminMessages() {
-        Scanner scanner = new Scanner(System.in);
-        while (isRunning) {
-            try {
-                String input = scanner.nextLine();
-                if ("exit".equalsIgnoreCase(input)) {
-                    stop();
-                    break;
-                }
-                if (!input.trim().isEmpty()) {
-                    sendAdminNotification(input);
-                }
-            } catch (Exception e) {
-                if (isRunning) {
-                    System.err.println("Error reading input: " + e.getMessage());
-                }
+            sender.setTimeToLive(ttl);
+            if (address != null) {
+                sender.setNetworkInterface(NetworkInterface.getByInetAddress(address));
             }
+            socket = sender;
+        } catch (IOException | RuntimeException e) {
+            sender.close();
+            throw e;
         }
-        scanner.close();
+        System.out.printf("Multicast Admin Server started on %s:%d (TTL=%d)%n",
+                multicastGroup.getHostAddress(), multicastPort, ttl);
     }
 
-    public void stop() {
-        isRunning = false;
-        if (socket != null && !socket.isClosed()) {
+    public synchronized void sendAdminNotification(String message) throws IOException, GeneralSecurityException {
+        if (socket == null) {
+            throw new IllegalStateException("Multicast Admin Server is not running");
+        }
+        byte[] data = AdminNotificationProtocol.sign(signingKey, message);
+        socket.send(new DatagramPacket(data, data.length, multicastGroup, multicastPort));
+    }
+
+    @Override
+    public synchronized void close() {
+        if (socket != null) {
             socket.close();
+            socket = null;
         }
-        if (senderThread != null) {
-            senderThread.interrupt();
-        }
-        System.out.println("Multicast Admin Server stopped");
     }
 }
