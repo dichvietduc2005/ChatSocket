@@ -64,6 +64,7 @@ public class ChatController {
                 break;
             case LEFT:
             case JOIN_ROOM:
+            case LEAVE_ROOM:
             case ERROR:
                 txtMessageArea.appendText("[" + msg.getOpCode() + "] " + msg.getContent() + "\n");
                 break;

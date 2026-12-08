@@ -33,7 +33,7 @@ ChatSocket/
 │   │   ├── server/
 │   │   │   ├── ServerMain.java                # TCP/SSL Multi-Client Server (FixedPool / VirtualThreads)
 │   │   │   ├── config/ServerConfig.java       # Đọc tham số CLI & biến môi trường (PL.1.2)
-│   │   │   ├── core/                          # ServerHandler (ReentrantLock), ServerManager
+│   │   │   ├── core/                          # ServerHandler (ArrayBlockingQueue 100 + Virtual Writer), ServerManager (Rooms)
 │   │   │   ├── logging/                       # IpMasker, StructuredJsonLogger, ServerMetricsSampler
 │   │   │   ├── memory/                        # RAMStorage
 │   │   │   ├── network/                       # HttpFileServer, UdpDiscoveryServer, MulticastAdminServer, WebSocketServer
@@ -72,10 +72,24 @@ chmod +x create-keystore.sh
 
 Mọi tham số địa chỉ IP, cổng và mô hình xử lý luồng đều được truyền qua **tham số dòng lệnh** hoặc **biến môi trường** (`CHAT_HOST`, `CHAT_PORT`, `CHAT_EXECUTOR`, v.v.) theo quy ước Phụ lục PL.1.2.
 
-### 4.1 Chạy Server chế độ đầy đủ (Demo đa dịch vụ)
+### 4.1 Chạy Server theo cấu hình Chương 5 (gọn) hoặc Đầy đủ đa dịch vụ
 ```powershell
-mvn exec:java "-Dexec.mainClass=com.chat.server.ServerMain" "-Dexec.args=--host 0.0.0.0 --port 8889 --executor virtual"
+# Mặc định (gọn Chương 5: TCP/SSL + UDP Discovery + UDP Multicast; tắt Bot/HTTP/WebSocket)
+mvn exec:java "-Dexec.mainClass=com.chat.server.ServerMain" "-Dexec.args=--host 0.0.0.0 --port 8889 --executor virtual --chapter5-only"
+
+# Bật toàn bộ dịch vụ phụ trợ (gRPC CensorBot, HTTP File, WebSocket, Discovery, Multicast)
+mvn exec:java "-Dexec.mainClass=com.chat.server.ServerMain" "-Dexec.args=--host 0.0.0.0 --port 8889 --executor virtual --all-services"
+
+# Tùy chọn TCP thuần (Lab 5.1) & giới hạn hàng đợi gửi cho từng client (mặc định 100)
+mvn exec:java "-Dexec.mainClass=com.chat.server.ServerMain" "-Dexec.args=--host 127.0.0.1 --port 8888 --plain-tcp --send-queue-capacity 100"
 ```
+
+Các cờ bật/tắt dịch vụ linh hoạt khác: `--enable-udp-discovery` / `--disable-udp-discovery`, `--enable-multicast` / `--disable-multicast`, `--enable-censor-bot`, `--enable-http-file`, `--enable-websocket` (tương ứng các biến môi trường `CHAT_ENABLE_*`, `CHAT_PLAIN_TCP`, `CHAT_SEND_QUEUE_CAPACITY`).
+
+**Lệnh quản lý phòng chat (Lab 5.1):**
+- Tạo hoặc tham gia phòng: `JOIN <tên_phòng>` hoặc `/join <tên_phòng>` (tối đa 64 ký tự, không chứa khoảng trắng; mặc định phòng `general`).
+- Rời phòng hiện tại để quay về `general`: `/leave` (hoặc gửi gói `OpCode.LEAVE_ROOM`).
+- Khi client đọc quá chậm làm đầy `ArrayBlockingQueue(100)`, server chủ động ngắt kết nối client chậm mà không làm nghẽn các client khác và phát thông báo `LEFT` cho phòng.
 
 ### 4.2 Chạy Server chế độ Load-Test & Ghi log JSON đã che IP
 ```powershell

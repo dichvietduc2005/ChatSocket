@@ -82,7 +82,9 @@ public class ServerManager {
             return null;
         }
         String targetRoom = rawRoomName.trim();
-        if (targetRoom.isEmpty() || targetRoom.matches(".*\\s+.*")) {
+        if (targetRoom.isEmpty()
+                || targetRoom.length() > NetworkConstants.MAX_ROOM_NAME_LENGTH
+                || targetRoom.matches(".*\\s+.*")) {
             return null;
         }
 
@@ -106,7 +108,11 @@ public class ServerManager {
         }
         rooms.computeIfPresent(roomName, (key, members) -> {
             members.remove(client);
-            return (members.isEmpty() && !NetworkConstants.DEFAULT_ROOM.equals(key)) ? null : members;
+            if (members.isEmpty() && !NetworkConstants.DEFAULT_ROOM.equals(key)) {
+                roomHistories.remove(key);
+                return null;
+            }
+            return members;
         });
     }
 

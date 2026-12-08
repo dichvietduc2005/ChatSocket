@@ -156,6 +156,39 @@ class MultiClientServerTest {
         }
     }
 
+    @Test
+    void leaveRoomClearsEmptyRoomHistoryAndRejectsOversizedRoomName() throws Exception {
+        try (ServerMain.RunningServer server = ServerMain.startServer(testServerConfig());
+             TestClient alice = TestClient.connect("127.0.0.1", server.getPort(), "Alice", true)) {
+
+            assertNotNull(alice.awaitMessage(m -> m.getOpCode() == OpCode.USER_LIST && m.getContent().contains("Alice"), 3000));
+
+            // Room name > 64 chars must be rejected with ERROR
+            String oversized = "r".repeat(NetworkConstants.MAX_ROOM_NAME_LENGTH + 1);
+            alice.send(new ChatMessage(OpCode.CHAT_GROUP, "Alice", "/join " + oversized));
+            ChatMessage error = alice.awaitMessage(m -> m.getOpCode() == OpCode.ERROR, 3000);
+            assertNotNull(error);
+
+            // Join temporary room, post a message, then leave via OpCode.LEAVE_ROOM
+            alice.send(new ChatMessage(OpCode.CHAT_GROUP, "Alice", "/join temp-room"));
+            assertNotNull(alice.awaitMessage(m -> m.getOpCode() == OpCode.JOIN_ROOM && "temp-room".equals(m.getReceiver()), 3000));
+
+            alice.send(new ChatMessage(OpCode.CHAT_GROUP, "Alice", "ephemeral-msg"));
+            assertNotNull(alice.awaitMessage(m -> m.getOpCode() == OpCode.CHAT_GROUP && "ephemeral-msg".equals(m.getContent()), 3000));
+
+            alice.send(new ChatMessage(OpCode.LEAVE_ROOM, "Alice", ""));
+            ChatMessage leftRoom = alice.awaitMessage(m -> m.getOpCode() == OpCode.LEAVE_ROOM, 3000);
+            assertNotNull(leftRoom);
+            assertEquals(NetworkConstants.DEFAULT_ROOM, leftRoom.getReceiver());
+            assertTrue(ServerManager.getRoomMembers("temp-room").isEmpty());
+
+            // Re-joining temp-room later must NOT replay old history from the disbanded room
+            alice.send(new ChatMessage(OpCode.JOIN_ROOM, "Alice", "temp-room"));
+            assertNotNull(alice.awaitMessage(m -> m.getOpCode() == OpCode.JOIN_ROOM && "temp-room".equals(m.getReceiver()), 3000));
+            assertNull(alice.awaitMessage(m -> m.getOpCode() == OpCode.CHAT_GROUP && "ephemeral-msg".equals(m.getContent()), 400));
+        }
+    }
+
     private static final class TestClient implements AutoCloseable {
         private final Socket socket;
         private final ObjectOutputStream out;

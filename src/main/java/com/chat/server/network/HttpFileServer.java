@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpServer;
 
 import java.io.*;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -15,28 +16,34 @@ import java.util.UUID;
 
 public class HttpFileServer implements AutoCloseable {
     private static final String UPLOAD_DIR = "server_files";
-    private final String host;
+    private final String bindHost;
+    private final String publicHost;
     private final int port;
     private HttpServer server;
 
     public HttpFileServer() {
-        this(NetworkConstants.DEFAULT_CLIENT_HOST, NetworkConstants.HTTP_FILE_PORT);
+        this(NetworkConstants.DEFAULT_HOST, NetworkConstants.HTTP_FILE_PORT);
     }
 
     public HttpFileServer(String host, int port) {
-        this.host = (host == null || host.isBlank() || NetworkConstants.DEFAULT_HOST.equals(host.trim()))
+        String normalized = (host == null || host.isBlank()) ? NetworkConstants.DEFAULT_HOST : host.trim();
+        this.bindHost = normalized;
+        this.publicHost = (NetworkConstants.DEFAULT_HOST.equals(normalized) || "::".equals(normalized))
                 ? NetworkConstants.DEFAULT_CLIENT_HOST
-                : host.trim();
+                : normalized;
         this.port = port > 0 ? port : NetworkConstants.HTTP_FILE_PORT;
     }
 
     public void start() throws IOException {
         Files.createDirectories(Path.of(UPLOAD_DIR));
-        server = HttpServer.create(new InetSocketAddress(port), 0);
-        server.createContext("/upload", new UploadHandler(host, port));
+        InetSocketAddress bindAddress = (NetworkConstants.DEFAULT_HOST.equals(bindHost) || "::".equals(bindHost))
+                ? new InetSocketAddress(port)
+                : new InetSocketAddress(bindHost, port);
+        server = HttpServer.create(bindAddress, 0);
+        server.createContext("/upload", new UploadHandler(publicHost, port));
         server.createContext("/files/", new StaticFileHandler());
         server.start();
-        System.out.println("HTTP File Server started on port " + port);
+        System.out.println("HTTP File Server started on " + bindHost + ":" + port);
     }
 
     @Override
@@ -72,7 +79,7 @@ public class HttpFileServer implements AutoCloseable {
                     }
 
                     String fileUrl = "http://" + host + ":" + port + "/files/" + fileName;
-                    byte[] response = fileUrl.getBytes();
+                    byte[] response = fileUrl.getBytes(StandardCharsets.UTF_8);
 
                     exchange.sendResponseHeaders(200, response.length);
                     try (OutputStream os = exchange.getResponseBody()) {
@@ -107,10 +114,10 @@ public class HttpFileServer implements AutoCloseable {
                     Files.copy(file.toPath(), os);
                 }
             } else {
-                String response = "File not found";
-                exchange.sendResponseHeaders(404, response.length());
+                byte[] response = "File not found".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(404, response.length);
                 try (OutputStream os = exchange.getResponseBody()) {
-                    os.write(response.getBytes());
+                    os.write(response);
                 }
             }
         }

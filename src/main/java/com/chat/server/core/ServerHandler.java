@@ -190,13 +190,13 @@ public class ServerHandler implements Runnable {
                         sslSocket != null ? "tls_ready" : "tcp_ready");
             }
 
-            // Khởi động luồng ghi riêng đọc từ ArrayBlockingQueue trước khi đăng ký vào ServerManager
-            startWriterThread(config);
+            // Khởi động luồng ghi riêng (Virtual Thread) đọc từ ArrayBlockingQueue trước khi đăng ký vào ServerManager
+            startWriterThread();
 
             // Đăng ký kết nối (nhưng chưa có tên)
             ServerManager.addClient(this);
 
-            while (!closed.get()) {
+            while (!closed.get() && !slowClientEvicted.get()) {
                 try {
                     Object obj = in.readObject();
                     if (obj instanceof ChatMessage msg) {
@@ -221,7 +221,7 @@ public class ServerHandler implements Runnable {
                         }
                     }
                 } catch (SocketException e) {
-                    if (!closed.get() && !config.isLoadTest()) {
+                    if (!closed.get() && !slowClientEvicted.get() && !config.isLoadTest()) {
                         System.err.println("[!!!] Mất kết nối đột ngột (SocketException) với: "
                                 + (username != null ? username : "Unknown"));
                         if (config.isEnableWebSocket()) {
@@ -234,7 +234,7 @@ public class ServerHandler implements Runnable {
                     }
                     break;
                 } catch (EOFException e) {
-                    if (!closed.get() && !config.isLoadTest()) {
+                    if (!closed.get() && !slowClientEvicted.get() && !config.isLoadTest()) {
                         System.err.println("[!!!] Luồng dữ liệu bị ngắt quãng (EOF) với: "
                                 + (username != null ? username : "Unknown"));
                     }
@@ -245,7 +245,7 @@ public class ServerHandler implements Runnable {
                 }
             }
         } catch (IOException | ClassNotFoundException e) {
-            if (!closed.get() && !config.isLoadTest()) {
+            if (!closed.get() && !slowClientEvicted.get() && !config.isLoadTest()) {
                 System.err.println("[Network] Error in ServerHandler for " + username + ": " + e.getMessage());
             }
             if (jsonLogger != null) {
@@ -259,20 +259,17 @@ public class ServerHandler implements Runnable {
         }
     }
 
-    private void startWriterThread(ServerConfig config) {
-        if (config.executorMode() == ServerConfig.ExecutorMode.VIRTUAL) {
-            writerThread = Thread.ofVirtual().name("writer-" + connId).start(this::writerLoop);
-        } else {
-            Thread t = new Thread(this::writerLoop, "writer-" + connId);
-            t.setDaemon(true);
-            t.start();
-            writerThread = t;
-        }
+    /**
+     * Dùng Virtual Thread cho luồng ghi ở cả 2 mode FIXED và VIRTUAL
+     * để tránh tạo thêm OS platform thread ngoài ExecutorService (giữ nguyên độ chính xác benchmark KAN-212).
+     */
+    private void startWriterThread() {
+        writerThread = Thread.ofVirtual().name("writer-" + connId).start(this::writerLoop);
     }
 
     private void writerLoop() {
         try {
-            while (!closed.get()) {
+            while (!closed.get() && !slowClientEvicted.get()) {
                 ChatMessage msg = sendQueue.take();
                 if (msg == POISON_PILL) {
                     break;
@@ -290,9 +287,11 @@ public class ServerHandler implements Runnable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IOException e) {
-            if (!closed.get()) {
-                closeConnection(true);
-            }
+            // Chỉ đóng socket để đánh thức luồng đọc run() tự dọn dẹp (tránh race và tránh chạy cleanup trên writerThread)
+            closeSocketQuietly();
+        } finally {
+            // out chỉ được đóng tại writerThread để loại bỏ race trên ObjectOutputStream
+            closeOutputQuietly();
         }
     }
 
@@ -348,6 +347,10 @@ public class ServerHandler implements Runnable {
                 break;
             }
 
+            case LEAVE_ROOM:
+                handleLeaveRoom();
+                break;
+
             case CHAT_MSG:
                 if (msg.getReceiver() != null) {
                     boolean isOnline = ServerManager.sendPrivate(msg, msg.getReceiver(), this);
@@ -391,6 +394,10 @@ public class ServerHandler implements Runnable {
                 String content = msg.getContent();
                 if (isJoinCommand(content)) {
                     handleJoinRoom(parseJoinCommand(content));
+                    break;
+                }
+                if (content != null && content.trim().equalsIgnoreCase("/leave")) {
+                    handleLeaveRoom();
                     break;
                 }
                 if (msg.getReceiver() == null || msg.getReceiver().isBlank()) {
@@ -441,7 +448,8 @@ public class ServerHandler implements Runnable {
                     OpCode.ERROR,
                     "Server",
                     this.username,
-                    "Tên phòng không hợp lệ. Cú pháp: JOIN <phòng> hoặc /join <phòng>"
+                    "Tên phòng không hợp lệ (tối đa " + NetworkConstants.MAX_ROOM_NAME_LENGTH
+                            + " ký tự, không chứa khoảng trắng). Cú pháp: JOIN <phòng> hoặc /join <phòng>"
             ));
             return;
         }
@@ -454,12 +462,33 @@ public class ServerHandler implements Runnable {
         ServerManager.sendHistoryTo(this, joined);
     }
 
+    private void handleLeaveRoom() {
+        String previousRoom = this.currentRoom;
+        if (previousRoom == null || NetworkConstants.DEFAULT_ROOM.equals(previousRoom)) {
+            this.send(new ChatMessage(
+                    OpCode.LEAVE_ROOM,
+                    "Server",
+                    NetworkConstants.DEFAULT_ROOM,
+                    "ALREADY_IN " + NetworkConstants.DEFAULT_ROOM
+            ));
+            return;
+        }
+        ServerManager.joinRoom(this, NetworkConstants.DEFAULT_ROOM);
+        this.send(new ChatMessage(
+                OpCode.LEAVE_ROOM,
+                "Server",
+                NetworkConstants.DEFAULT_ROOM,
+                "LEFT_ROOM " + previousRoom + " -> " + NetworkConstants.DEFAULT_ROOM
+        ));
+        ServerManager.sendHistoryTo(this, NetworkConstants.DEFAULT_ROOM);
+    }
+
     /**
      * Đẩy tin nhắn vào hàng đợi giới hạn (mặc định 100) bằng offer();
-     * nếu hàng đợi đầy -> phát hiện client quá chậm và ngắt kết nối ngay để không làm nghẽn client khác.
+     * nếu hàng đợi đầy -> phát hiện client quá chậm và ngắt kết nối không block người gửi.
      */
     public boolean send(ChatMessage msg) {
-        if (msg == null || closed.get()) {
+        if (msg == null || closed.get() || slowClientEvicted.get()) {
             return false;
         }
         boolean accepted = sendQueue.offer(msg);
@@ -470,6 +499,10 @@ public class ServerHandler implements Runnable {
         return true;
     }
 
+    /**
+     * Chỉ đánh dấu cờ + đóng socket tức thì để đánh thức luồng đọc/ghi của chính client chậm;
+     * việc removeClient và phát LEFT được xử lý bởi finally của run() trên luồng riêng của client đó.
+     */
     private void evictSlowClient() {
         if (!slowClientEvicted.compareAndSet(false, true)) {
             return;
@@ -488,7 +521,12 @@ public class ServerHandler implements Runnable {
                     "user=" + IpMasker.maskUser(username) + ",queueCapacity=" + sendQueueCapacity
             );
         }
-        closeConnection(true);
+        sendQueue.clear();
+        closeSocketQuietly();
+        Thread wt = writerThread;
+        if (wt != null && Thread.currentThread() != wt) {
+            wt.interrupt();
+        }
     }
 
     private String filterProfanity(String originalText, ServerConfig config) {
@@ -520,16 +558,11 @@ public class ServerHandler implements Runnable {
             RAMStorage.onlineUsers.remove(username, this);
         }
         sendQueue.clear();
-        try {
-            if (socket != null && !socket.isClosed()) {
-                socket.close();
-            }
-        } catch (IOException ignored) {
+        closeSocketQuietly();
+        Thread wt = writerThread;
+        if (wt != null && Thread.currentThread() != wt) {
+            wt.interrupt();
         }
-        if (writerThread != null && Thread.currentThread() != writerThread) {
-            writerThread.interrupt();
-        }
-        closeStreamsQuietly();
     }
 
     private void closeConnection(boolean abruptDisconnect) {
@@ -545,41 +578,58 @@ public class ServerHandler implements Runnable {
             RAMStorage.onlineUsers.remove(username, this);
         }
 
-        if (!abruptDisconnect && writerThread != null && Thread.currentThread() != writerThread) {
+        Thread wt = writerThread;
+        if (!abruptDisconnect && wt != null && Thread.currentThread() != wt) {
             sendQueue.offer(POISON_PILL);
             try {
-                writerThread.join(250L);
+                wt.join(250L);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
 
         // Đóng socket trước để giải phóng writerThread/readerThread nếu đang block trên I/O
+        closeSocketQuietly();
+        sendQueue.clear();
+
+        if (wt != null && Thread.currentThread() != wt) {
+            wt.interrupt();
+            try {
+                wt.join(500L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        } else if (wt == null) {
+            closeOutputQuietly();
+        }
+
+        closeInputQuietly();
+        ServerManager.removeClient(this, abruptDisconnect);
+    }
+
+    private void closeSocketQuietly() {
         try {
             if (socket != null && !socket.isClosed()) {
                 socket.close();
             }
         } catch (IOException ignored) {
         }
-
-        sendQueue.clear();
-        if (writerThread != null && Thread.currentThread() != writerThread) {
-            writerThread.interrupt();
-        }
-
-        closeStreamsQuietly();
-        ServerManager.removeClient(this, abruptDisconnect);
     }
 
-    private void closeStreamsQuietly() {
+    private void closeInputQuietly() {
         try {
-            if (in != null)
+            if (in != null) {
                 in.close();
+            }
         } catch (IOException ignored) {
         }
+    }
+
+    private void closeOutputQuietly() {
         try {
-            if (out != null)
+            if (out != null) {
                 out.close();
+            }
         } catch (IOException ignored) {
         }
     }

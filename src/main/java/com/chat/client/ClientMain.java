@@ -169,11 +169,7 @@ public class ClientMain extends Application {
             serverHost = ipField.getText().trim().isEmpty()
                     ? NetworkConstants.DEFAULT_CLIENT_HOST
                     : ipField.getText().trim();
-            try {
-                serverPort = Integer.parseInt(portField.getText().trim());
-            } catch (NumberFormatException ex) {
-                serverPort = NetworkConstants.TCP_SSL_PORT;
-            }
+            serverPort = parseValidPort(portField.getText(), NetworkConstants.TCP_SSL_PORT);
             if (uploadApiUrl == null || uploadApiUrl.isBlank()) {
                 uploadApiUrl = "http://" + serverHost + ":" + NetworkConstants.HTTP_FILE_PORT + "/upload";
             }
@@ -371,6 +367,7 @@ public class ClientMain extends Application {
                         else if (msg.getOpCode() == OpCode.CHAT_GROUP
                                 || msg.getOpCode() == OpCode.LEFT
                                 || msg.getOpCode() == OpCode.JOIN_ROOM
+                                || msg.getOpCode() == OpCode.LEAVE_ROOM
                                 || msg.getOpCode() == OpCode.ERROR) {
                             Platform.runLater(() -> addMessageToConversation(CHAT_GENERAL_KEY, msg));
                         }
@@ -639,13 +636,7 @@ public class ClientMain extends Application {
         if (envHost != null && !envHost.isBlank()) {
             serverHost = envHost.trim();
         }
-        String envPort = System.getenv("CHAT_PORT");
-        if (envPort != null && !envPort.isBlank()) {
-            try {
-                serverPort = Integer.parseInt(envPort.trim());
-            } catch (NumberFormatException ignored) {
-            }
-        }
+        serverPort = parseValidPort(System.getenv("CHAT_PORT"), serverPort);
         String envUpload = System.getenv("CHAT_UPLOAD_URL");
         if (envUpload != null && !envUpload.isBlank()) {
             uploadApiUrl = envUpload.trim();
@@ -657,14 +648,23 @@ public class ClientMain extends Application {
                 if ("--host".equals(arg) && i + 1 < rawArgs.size()) {
                     serverHost = rawArgs.get(++i).trim();
                 } else if ("--port".equals(arg) && i + 1 < rawArgs.size()) {
-                    try {
-                        serverPort = Integer.parseInt(rawArgs.get(++i).trim());
-                    } catch (NumberFormatException ignored) {
-                    }
+                    serverPort = parseValidPort(rawArgs.get(++i), serverPort);
                 } else if ("--upload-url".equals(arg) && i + 1 < rawArgs.size()) {
                     uploadApiUrl = rawArgs.get(++i).trim();
                 }
             }
+        }
+    }
+
+    private static int parseValidPort(String raw, int fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            int parsed = Integer.parseInt(raw.trim());
+            return (parsed >= 1 && parsed <= 65535) ? parsed : fallback;
+        } catch (NumberFormatException ignored) {
+            return fallback;
         }
     }
 

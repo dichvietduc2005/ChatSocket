@@ -29,6 +29,7 @@ public class NetworkConstants {
 
     // Room & Queue Defaults (Lab 5.1)
     public static final String DEFAULT_ROOM = "general";
+    public static final int MAX_ROOM_NAME_LENGTH = 64;
     public static final int CLIENT_SEND_QUEUE_CAPACITY = 100;
 
     // Discovery Messages
