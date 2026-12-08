@@ -1,7 +1,10 @@
 package com.chat.server;
 
 import com.chat.bot.CensorBotServer;
+import com.chat.common.crypto.AdminSigningKeys;
 import com.chat.common.crypto.SSLUtil;
+import com.chat.common.protocol.LanMulticast;
+import com.chat.common.protocol.NetworkWorker;
 import com.chat.server.config.ServerConfig;
 import com.chat.server.core.ServerHandler;
 import com.chat.server.logging.IpMasker;
@@ -12,17 +15,24 @@ import com.chat.server.network.MulticastAdminServer;
 import com.chat.server.network.UdpDiscoveryServer;
 import com.chat.server.network.WebSocketServer;
 
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Scanner;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class ServerMain {
-
     private static final AtomicReference<StructuredJsonLogger> ACTIVE_LOGGER = new AtomicReference<>();
     private static final AtomicReference<ServerMetricsSampler> ACTIVE_SAMPLER = new AtomicReference<>();
 
@@ -36,156 +46,208 @@ public class ServerMain {
 
     public static void main(String[] args) {
         ServerConfig config = ServerConfig.fromArgs(args);
-        try {
-            RunningServer runningServer = startServer(config);
-            Runtime.getRuntime().addShutdownHook(new Thread(runningServer::close, "server-shutdown-hook"));
-
-            System.out.println("SERVER_READY port=" + runningServer.getPort()
+        try (RunningServer server = startServer(config)) {
+            Runtime.getRuntime().addShutdownHook(new Thread(server::close, "server-shutdown-hook"));
+            System.out.println("SERVER_READY port=" + server.getPort()
                     + " executor=" + config.executorMode().name()
                     + " loadTest=" + config.isLoadTest());
             System.out.flush();
 
             if (config.isStopOnStdinEof()) {
-                try {
-                    while (System.in.read() != -1) {
-                        // wait until parent closes stdin
-                    }
-                } catch (IOException ignored) {
-                } finally {
-                    runningServer.close();
+                while (System.in.read() != -1) {
+                    // The parent process signals shutdown by closing stdin.
                 }
             } else {
-                runningServer.awaitAcceptLoop();
+                if (server.admin != null) {
+                    readAdminConsole(server.admin);
+                }
+                server.awaitAcceptLoop();
             }
         } catch (Exception e) {
-            System.err.println("Failed to start server: " + IpMasker.maskSensitiveText(e.getMessage()));
+            System.err.println("Failed to run server: " + IpMasker.maskSensitiveText(e.getMessage()));
             System.exit(1);
         }
     }
 
-    public static RunningServer startServer(ServerConfig config) throws Exception {
-        ServerConfig.setCurrent(config);
-
-        ExecutorService pool = config.executorMode() == ServerConfig.ExecutorMode.FIXED
-                ? Executors.newFixedThreadPool(config.fixedThreads())
-                : Executors.newVirtualThreadPerTaskExecutor();
-
-        StructuredJsonLogger jsonLogger = config.jsonLogPath() != null
-                ? new StructuredJsonLogger(config.jsonLogPath(), config.executorMode().name())
-                : null;
-        ServerMetricsSampler sampler = (config.metricsOutPath() != null || jsonLogger != null)
-                ? new ServerMetricsSampler(jsonLogger, config.metricsOutPath(), config.executorMode().name(), 200L)
-                : null;
-
-        ACTIVE_LOGGER.set(jsonLogger);
-        ACTIVE_SAMPLER.set(sampler);
-
-        if (!config.isLoadTest()) {
-            startAuxiliaryServices();
-        } else {
-            System.out.println(">>> LOAD-TEST MODE ACTIVE (executor=" + config.executorMode()
-                    + ", backlog=" + config.backlog() + ") <<<");
-        }
-
-        SSLContext sslContext = SSLUtil.createServerSSLContext(config.keystorePath(), config.keystorePassword());
-        SSLServerSocket sslServerSocket = SSLUtil.createSSLServerSocket(config.port(), config.backlog(), sslContext);
-        int boundPort = sslServerSocket.getLocalPort();
-
-        if (jsonLogger != null) {
-            jsonLogger.logEvent("SERVER_STARTED", "server", config.host(), 0L,
-                    "port=" + boundPort + ",executor=" + config.executorMode().name());
-        }
-
-        AtomicBoolean running = new AtomicBoolean(true);
-        Thread acceptThread = new Thread(() -> {
-            System.out.println("[Service] SSL/TLS Chat Server is running on port " + boundPort
-                    + " (executor=" + config.executorMode() + ")");
-            while (running.get() && !sslServerSocket.isClosed()) {
+    private static void readAdminConsole(MulticastAdminServer admin) {
+        System.out.println("Type an admin notification and press Enter ('exit' stops multicast sending).");
+        // The command-line process owns stdin. The multicast service never creates an input worker.
+        Scanner input = new Scanner(System.in, StandardCharsets.UTF_8);
+        while (input.hasNextLine()) {
+            String line = input.nextLine();
+            if (line.strip().equalsIgnoreCase("exit")) {
+                admin.close();
+                return;
+            }
+            if (!line.isBlank()) {
                 try {
-                    SSLSocket sslClientSocket = (SSLSocket) sslServerSocket.accept();
-                    pool.execute(new ServerHandler(sslClientSocket));
-                } catch (IOException e) {
-                    if (running.get() && !sslServerSocket.isClosed()) {
-                        System.err.println("Error accepting SSL client: " + IpMasker.maskSensitiveText(e.getMessage()));
+                    admin.sendAdminNotification(line);
+                } catch (Exception e) {
+                    System.err.println("Failed to send admin notification: " + e.getMessage());
+                }
+            }
+        }
+    }
+
+    public static RunningServer startServer(ServerConfig config) throws Exception {
+        StartupResources resources = new StartupResources();
+        try {
+            var tls = SSLUtil.createServerSSLContext(config.keystorePath(), config.keystorePassword());
+            var listener = resources.add(SSLUtil.createSSLServerSocket(config.port(), config.backlog(), tls));
+            int port = listener.getLocalPort();
+
+            StructuredJsonLogger logger = config.jsonLogPath() == null ? null
+                    : resources.add(new StructuredJsonLogger(config.jsonLogPath(), config.executorMode().name()));
+            ServerMetricsSampler sampler = config.metricsOutPath() == null && logger == null ? null
+                    : resources.add(new ServerMetricsSampler(logger, config.metricsOutPath(), config.executorMode().name(), 200L));
+
+            MulticastAdminServer admin = null;
+            if (config.isLoadTest()) {
+                System.out.println(">>> LOAD-TEST MODE ACTIVE (executor=" + config.executorMode()
+                        + ", backlog=" + config.backlog() + ") <<<");
+            } else {
+                startAuxiliaryServices(resources);
+                resources.add(new UdpDiscoveryServer(port, LanMulticast.configuredAddress())).start();
+                String privateKeyFile = System.getenv("CHAT_ADMIN_PRIVATE_KEY_FILE");
+                if (privateKeyFile != null && !privateKeyFile.isBlank()) {
+                    String ttlSetting = System.getenv("CHAT_ADMIN_MULTICAST_TTL");
+                    int ttl = ttlSetting == null || ttlSetting.isBlank() ? 1 : Integer.parseInt(ttlSetting.strip());
+                    var signingKey = AdminSigningKeys.readPrivateKey(Path.of(privateKeyFile));
+                    admin = resources.add(new MulticastAdminServer(signingKey, ttl));
+                    admin.start();
+                } else {
+                    System.out.println("Admin multicast is disabled. Set CHAT_ADMIN_PRIVATE_KEY_FILE to enable it.");
+                }
+            }
+
+            ExecutorService pool = resources.add(config.executorMode() == ServerConfig.ExecutorMode.FIXED
+                    ? Executors.newFixedThreadPool(config.fixedThreads()) : Executors.newVirtualThreadPerTaskExecutor());
+            var server = new RunningServer(listener, resources, pool, logger, sampler, admin, config.executorMode());
+            if (logger != null) {
+                logger.logEvent("SERVER_STARTED", "server", config.host(), 0L,
+                        "port=" + port + ",executor=" + config.executorMode().name());
+            }
+            ServerConfig.setCurrent(config);
+            ACTIVE_LOGGER.set(logger);
+            ACTIVE_SAMPLER.set(sampler);
+            server.acceptThread.start();
+            return server;
+        } catch (Exception | Error e) {
+            try {
+                resources.close();
+            } catch (Exception cleanup) {
+                e.addSuppressed(cleanup);
+            }
+            throw e;
+        }
+    }
+
+    private static void startAuxiliaryServices(StartupResources resources) throws Exception {
+        var bot = CensorBotServer.start();
+        resources.add(() -> {
+            ServerHandler.closeCensorChannel();
+            bot.shutdownNow();
+            bot.awaitTermination(3, TimeUnit.SECONDS);
+        });
+        resources.add(new HttpFileServer()).start();
+        resources.add(new WebSocketServer()).startAndAwait();
+    }
+
+    private static final class StartupResources implements AutoCloseable {
+        private final Deque<AutoCloseable> resources = new ArrayDeque<>();
+
+        <T extends AutoCloseable> T add(T resource) {
+            resources.addLast(resource);
+            return resource;
+        }
+
+        @Override
+        public void close() throws Exception {
+            Exception failure = null;
+            boolean interrupted = false;
+            while (!resources.isEmpty()) {
+                try {
+                    resources.removeLast().close();
+                } catch (Exception e) {
+                    interrupted |= e instanceof InterruptedException;
+                    if (failure == null) {
+                        failure = e;
+                    } else {
+                        failure.addSuppressed(e);
                     }
                 }
             }
-        }, "ssl-accept-thread");
-        acceptThread.setPriority(Thread.MAX_PRIORITY);
-        acceptThread.start();
-
-        return new RunningServer(boundPort, running, sslServerSocket, acceptThread, pool, sampler, jsonLogger);
-    }
-
-    private static void startAuxiliaryServices() {
-        System.out.println(">>> ĐANG KHỞI ĐỘNG HỆ THỐNG CHAT SERVER ĐA DỊCH VỤ <<<");
-
-        Thread botThread = new Thread(() -> {
-            try {
-                System.out.println("[Service] Starting Censor Bot (Port 50051)...");
-                CensorBotServer.main(new String[]{});
-            } catch (Exception e) {
-                System.err.println("⚠ Không thể khởi động Bot: " + e.getMessage());
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
-        }, "censor-bot-thread");
-        botThread.setDaemon(true);
-        botThread.start();
-
-        Thread httpThread = new Thread(() -> {
-            System.out.println("[Service] Starting HTTP File Server (Port 8080)...");
-            new HttpFileServer().start();
-        }, "http-file-thread");
-        httpThread.setDaemon(true);
-        httpThread.start();
-
-        Thread wsThread = new Thread(() -> {
-            System.out.println("[Service] Starting WebSocket Log Server (Port 8887)...");
-            new WebSocketServer().run();
-        }, "websocket-log-thread");
-        wsThread.setDaemon(true);
-        wsThread.start();
-
-        Thread udpThread = new Thread(() -> {
-            System.out.println("[Service] Starting UDP Discovery Server...");
-            new UdpDiscoveryServer().start();
-        }, "udp-discovery-thread");
-        udpThread.setDaemon(true);
-        udpThread.start();
-
-        Thread multicastThread = new Thread(() -> {
-            System.out.println("[Service] Starting Multicast Admin Server...");
-            new MulticastAdminServer().start();
-        }, "multicast-admin-thread");
-        multicastThread.setDaemon(true);
-        multicastThread.start();
+            if (failure != null) {
+                throw failure;
+            }
+        }
     }
 
     public static final class RunningServer implements AutoCloseable {
         private final int port;
-        private final AtomicBoolean running;
-        private final SSLServerSocket serverSocket;
-        private final Thread acceptThread;
+        private final SSLServerSocket listener;
+        private final StartupResources resources;
         private final ExecutorService pool;
-        private final ServerMetricsSampler sampler;
         private final StructuredJsonLogger logger;
-        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final ServerMetricsSampler sampler;
+        private final MulticastAdminServer admin;
+        private final Thread acceptThread;
+        private final Set<SSLSocket> clients = ConcurrentHashMap.newKeySet();
+        private final AtomicBoolean closed = new AtomicBoolean();
 
-        private RunningServer(
-                int port,
-                AtomicBoolean running,
-                SSLServerSocket serverSocket,
-                Thread acceptThread,
-                ExecutorService pool,
-                ServerMetricsSampler sampler,
-                StructuredJsonLogger logger
-        ) {
-            this.port = port;
-            this.running = running;
-            this.serverSocket = serverSocket;
-            this.acceptThread = acceptThread;
+        private RunningServer(SSLServerSocket listener, StartupResources resources, ExecutorService pool,
+                              StructuredJsonLogger logger, ServerMetricsSampler sampler, MulticastAdminServer admin,
+                              ServerConfig.ExecutorMode mode) {
+            this.port = listener.getLocalPort();
+            this.listener = listener;
+            this.resources = resources;
             this.pool = pool;
-            this.sampler = sampler;
             this.logger = logger;
+            this.sampler = sampler;
+            this.admin = admin;
+            acceptThread = Thread.ofPlatform().name("ssl-accept-thread").priority(Thread.MAX_PRIORITY)
+                    .unstarted(() -> accept(mode));
+        }
+
+        private void accept(ServerConfig.ExecutorMode mode) {
+            System.out.println("[Service] SSL/TLS Chat Server is running on port " + port + " (executor=" + mode + ")");
+            while (!closed.get()) {
+                try {
+                    SSLSocket client = (SSLSocket) listener.accept();
+                    clients.add(client);
+                    try {
+                        pool.execute(() -> {
+                            try {
+                                new ServerHandler(client).run();
+                            } finally {
+                                closeClient(client);
+                            }
+                        });
+                    } catch (RejectedExecutionException e) {
+                        closeClient(client);
+                        if (!closed.get()) {
+                            System.err.println("Chat worker rejected a connection: " + e.getMessage());
+                        }
+                    }
+                } catch (IOException e) {
+                    if (!closed.get()) {
+                        System.err.println("Error accepting SSL client: " + IpMasker.maskSensitiveText(e.getMessage()));
+                    }
+                }
+            }
+        }
+
+        private void closeClient(SSLSocket client) {
+            try {
+                client.close();
+            } catch (IOException e) {
+                System.err.println("Could not close chat connection: " + IpMasker.maskSensitiveText(e.getMessage()));
+            } finally {
+                clients.remove(client);
+            }
         }
 
         public int getPort() {
@@ -201,28 +263,25 @@ public class ServerMain {
             if (!closed.compareAndSet(false, true)) {
                 return;
             }
-            running.set(false);
             try {
-                if (!serverSocket.isClosed()) {
-                    serverSocket.close();
-                }
-            } catch (IOException ignored) {
+                listener.close();
+            } catch (IOException e) {
+                System.err.println("Could not close TLS listener: " + IpMasker.maskSensitiveText(e.getMessage()));
             }
-            try {
-                acceptThread.join(2000L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+            NetworkWorker.awaitExit(acceptThread);
+            clients.forEach(this::closeClient);
             pool.shutdownNow();
-            if (sampler != null) {
-                sampler.close();
-            }
             if (logger != null) {
                 logger.logEvent("SERVER_STOPPED", "server", "0.0.0.0", 0L, "port=" + port);
-                logger.close();
             }
-            ACTIVE_SAMPLER.compareAndSet(sampler, null);
-            ACTIVE_LOGGER.compareAndSet(logger, null);
+            try {
+                resources.close();
+            } catch (Exception e) {
+                System.err.println("Could not close all chat server resources: " + IpMasker.maskSensitiveText(e.getMessage()));
+            } finally {
+                ACTIVE_SAMPLER.compareAndSet(sampler, null);
+                ACTIVE_LOGGER.compareAndSet(logger, null);
+            }
         }
     }
 }

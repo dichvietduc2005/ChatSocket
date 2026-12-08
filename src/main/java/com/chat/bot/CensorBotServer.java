@@ -25,19 +25,26 @@ public class CensorBotServer {
     private static final String BANNED_FILE_PATH = "banned_words.txt";
 
     public static void main(String[] args) throws IOException, InterruptedException {
-        // 1. Nạp danh sách từ cấm từ file
+        Server server = start();
+        try {
+            server.awaitTermination();
+        } finally {
+            server.shutdownNow();
+        }
+    }
+
+    public static Server start() throws IOException {
+        BAD_WORDS.clear();
         loadBadWords();
-
-        // 2. Khởi chạy gRPC Server
-        Server server = ServerBuilder.forPort(PORT)
-                .addService(new CensorServiceImpl())
-                .build();
-
-        System.out.println("Censor Bot Server started on port " + PORT);
-        System.out.println("Đã nạp " + BAD_WORDS.size() + " từ khoá cấm vào bộ nhớ.");
-        
-        server.start();
-        server.awaitTermination();
+        Server server = ServerBuilder.forPort(PORT).addService(new CensorServiceImpl()).build();
+        try {
+            server.start();
+            System.out.println("Censor Bot Server started on port " + PORT);
+            return server;
+        } catch (IOException | RuntimeException e) {
+            server.shutdownNow();
+            throw e;
+        }
     }
 
     // Hàm đọc file và xử lý định dạng JSON: "tu_khoa": 1,

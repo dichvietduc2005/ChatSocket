@@ -87,6 +87,9 @@ mvn exec:java "-Dexec.mainClass=com.chat.server.ServerMain" "-Dexec.args=--host 
 ```
 
 ### 4.3 Chạy Client JavaFX GUI
+
+Đặt bản tin cậy của `client-truststore.jks` cạnh `pom.xml` hoặc cấu hình `CHAT_TRUSTSTORE`. Dùng truststore tương ứng với chứng chỉ đang phục vụ ở server.
+
 ```powershell
 mvn javafx:run
 ```
@@ -110,11 +113,13 @@ mvn test-compile exec:java "-Dexec.mainClass=com.chat.loadtest.BenchmarkComparis
 | Giao thức | Cổng | Mục đích |
 |---|---:|---|
 | **TCP + SSL/TLS** | `8889` | Kênh Chat chính (1-1, nhóm, đăng nhập, mã hóa TLS) |
-| **UDP Broadcast** | `9999` | Khám phá Server tự động trong mạng LAN |
+| **UDP Multicast/Broadcast** | `16001` | Khám phá server LAN (`239.1.2.4`) |
 | **UDP Unicast** | `9998` | Tính năng Buzz (rung cửa sổ + âm thanh) |
 | **UDP Multicast** | `9997` | Thông báo khẩn cấp từ Admin (`230.0.0.1`) |
 | **HTTP / WebSocket** | `8080` / `8887` | Truyền tệp tĩnh/upload ảnh & stream log realtime |
 | **gRPC** | `50051` | CensorBot lọc từ ngữ vi phạm |
+
+Xem yêu cầu nâng cấp đồng thời, cấu hình discovery, khóa Ed25519, truststore và TTL trong [hướng dẫn triển khai](IMPLEMENTATION_GUIDE.md#2-khám-phá-dịch-vụ-lan-kan-210).
 
 ---
 
