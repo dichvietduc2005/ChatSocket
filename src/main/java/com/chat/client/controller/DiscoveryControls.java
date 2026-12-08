@@ -40,12 +40,15 @@ public final class DiscoveryControls extends HBox {
     DiscoveryControls(TextField host, TextField port, Label status,
                       Supplier<CompletableFuture<List<UdpDiscovery.Server>>> discover) {
         super(8);
+        getStyleClass().add("discovery-controls");
         servers.setPromptText("Chọn server trong LAN");
         servers.setAccessibleText("Server tìm thấy trong mạng LAN");
         servers.setMaxWidth(Double.MAX_VALUE);
+        servers.getStyleClass().add("discovery-picker");
         HBox.setHgrow(servers, Priority.ALWAYS);
 
         Button scan = new Button("Tìm lại");
+        scan.getStyleClass().add("secondary-btn");
         getChildren().addAll(servers, scan);
         cooldown.setOnFinished(event -> scan.setDisable(false));
         sceneProperty().addListener((property, previous, scene) -> {

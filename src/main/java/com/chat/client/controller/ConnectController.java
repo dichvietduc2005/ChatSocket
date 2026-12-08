@@ -1,6 +1,7 @@
 package com.chat.client.controller;
 
 import com.chat.client.network.TcpClient;
+import com.chat.client.ui.ChatStyles;
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
 import javafx.event.EventHandler;
@@ -39,6 +40,11 @@ public class ConnectController {
     public void initialize() {
         discovery = new DiscoveryControls(txtIp, txtPort, lblDiscoveryStatus);
         discoveryRow.getChildren().addFirst(discovery);
+        btnConnect.sceneProperty().addListener((obs, oldScene, newScene) -> {
+            if (newScene != null) {
+                ChatStyles.apply(newScene);
+            }
+        });
     }
 
     @FXML
@@ -80,7 +86,7 @@ public class ConnectController {
                         client.closeConnection();
                         return;
                     }
-                    openChat(stage, client, name);
+                    openChat(stage, client, name, ip, port);
                 });
             } catch (Exception e) {
                 client.closeConnection();
@@ -95,15 +101,16 @@ public class ConnectController {
         });
     }
 
-    private void openChat(Stage stage, TcpClient client, String name) {
+    private void openChat(Stage stage, TcpClient client, String name, String host, int port) {
         Scene chatScene;
         ChatController controller;
         try {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/chat/client/view/chat_view.fxml"));
             Parent root = loader.load();
             controller = loader.getController();
-            controller.setClient(client, name);
+            controller.setClient(client, name, host, port);
             chatScene = new Scene(root);
+            ChatStyles.apply(chatScene);
         } catch (IOException | RuntimeException e) {
             client.closeConnection();
             lblStatus.setText("Lỗi tải giao diện chat.");
@@ -114,7 +121,7 @@ public class ConnectController {
         discovery.dispose();
         stage.addEventHandler(WindowEvent.WINDOW_HIDDEN, e -> client.closeConnection());
         stage.setScene(chatScene);
-        stage.setTitle("Chat Room - " + name);
+        stage.setTitle("ChatSocket — " + name);
         client.initBuzzListener(stage);
         client.startMulticastListener(controller.getNotificationArea());
         client.startReceiving();

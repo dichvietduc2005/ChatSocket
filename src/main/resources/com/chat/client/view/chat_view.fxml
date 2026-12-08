@@ -1,52 +1,83 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<?import javafx.geometry.Insets?>
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.ListView?>
-<?import javafx.scene.control.SplitPane?>
 <?import javafx.scene.control.TextArea?>
 <?import javafx.scene.control.TextField?>
 <?import javafx.scene.layout.BorderPane?>
 <?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
 <?import javafx.scene.layout.VBox?>
 
-<BorderPane prefHeight="500.0" prefWidth="700.0" xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1" fx:controller="com.chat.client.controller.ChatController">
-    <center>
-        <SplitPane dividerPositions="0.3" prefHeight="160.0" prefWidth="200.0" BorderPane.alignment="CENTER">
-            <items>
-                <VBox spacing="5.0">
+<BorderPane prefHeight="620.0" prefWidth="920.0" styleClass="app-root"
+            xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1"
+            fx:controller="com.chat.client.controller.ChatController">
+    <left>
+        <VBox minWidth="220.0" prefWidth="252.0" styleClass="sidebar">
+            <children>
+                <VBox spacing="4.0" styleClass="sidebar-top">
                     <children>
-                        <Label style="-fx-font-weight: bold;" text="Online Users" />
-                        <ListView fx:id="userList" VBox.vgrow="ALWAYS" />
+                        <Label styleClass="sidebar-brand" text="ChatSocket" />
+                        <Label fx:id="lblCurrentUser" styleClass="sidebar-user" text="Người dùng" />
                     </children>
-                    <padding>
-                        <Insets bottom="10.0" left="10.0" right="10.0" top="10.0" />
-                    </padding>
                 </VBox>
-
-                <VBox spacing="10.0">
+                <HBox alignment="CENTER_LEFT" spacing="8.0" styleClass="room-bar">
                     <children>
-                        <TextArea fx:id="txtMessageArea" editable="false" prefHeight="200.0" prefWidth="200.0" wrapText="true" VBox.vgrow="ALWAYS" />
-                        <TextArea fx:id="txtNotification" editable="false" prefHeight="50.0" promptText="Thông báo từ Admin sẽ hiện ở đây..." style="-fx-text-fill: red;" />
+                        <Label fx:id="lblRoom" styleClass="room-pill" text="#general" />
+                        <Region HBox.hgrow="ALWAYS" />
+                        <Button mnemonicParsing="false" onAction="#handleJoinRoom" styleClass="subtle-btn" text="+ Phòng" />
+                    </children>
+                </HBox>
+                <Label styleClass="section-label" text="KÊNH &amp; THÀNH VIÊN" />
+                <ListView fx:id="userList" styleClass="conversation-list" VBox.vgrow="ALWAYS" />
+            </children>
+        </VBox>
+    </left>
 
-                        <HBox spacing="10.0">
+    <center>
+        <BorderPane>
+            <top>
+                <VBox>
+                    <children>
+                        <HBox alignment="CENTER_LEFT" spacing="12.0" styleClass="app-header">
                             <children>
-                                <TextField fx:id="txtInput" onAction="#handleSend" promptText="Nhập tin nhắn..." HBox.hgrow="ALWAYS" />
-
-                                <Button mnemonicParsing="false" onAction="#handleSend" text="Gửi" />
-
-                                <Button mnemonicParsing="false" onAction="#handleSendFile" text="Gửi File" style="-fx-background-color: #4CAF50; -fx-text-fill: white;"/>
-
-                                <Button mnemonicParsing="false" onAction="#handleBuzz" style="-fx-text-fill: red; -fx-font-weight: bold;" text="BUZZ!" />
+                                <VBox spacing="2.0">
+                                    <children>
+                                        <Label fx:id="lblTargetTitle" styleClass="header-title" text="#general" />
+                                        <Label fx:id="lblTargetSubtitle" styleClass="header-subtitle" text="Phòng chat nhóm • Hỗ trợ /join &lt;phòng&gt; và /leave" />
+                                    </children>
+                                </VBox>
+                                <Region HBox.hgrow="ALWAYS" />
+                                <Button fx:id="btnLeaveRoom" managed="false" mnemonicParsing="false"
+                                        onAction="#handleLeaveRoom" styleClass="secondary-btn" text="Rời phòng" visible="false" />
+                                <Label fx:id="lblConnectionBadge" styleClass="status-pill" text="TLS Connected" />
                             </children>
                         </HBox>
+                        <TextArea fx:id="txtNotification" editable="false" prefHeight="54.0"
+                                  promptText="Thông báo khẩn cấp từ Admin (Multicast) sẽ hiển thị ở đây..."
+                                  styleClass="emergency-textarea" wrapText="true" />
                     </children>
-                    <padding>
-                        <Insets bottom="10.0" left="10.0" right="10.0" top="10.0" />
-                    </padding>
                 </VBox>
-            </items>
-        </SplitPane>
+            </top>
+
+            <center>
+                <ListView fx:id="messageList" styleClass="chat-list" />
+            </center>
+
+            <bottom>
+                <HBox alignment="CENTER" spacing="8.0" styleClass="composer-bar">
+                    <children>
+                        <Button mnemonicParsing="false" onAction="#handleSendFile" styleClass="icon-btn" text="Tệp" />
+                        <Button fx:id="btnBuzz" disable="true" mnemonicParsing="false" onAction="#handleBuzz"
+                                styleClass="buzz-btn" text="BUZZ" />
+                        <TextField fx:id="txtInput" onAction="#handleSend" promptText="Nhập tin nhắn..."
+                                   styleClass="composer-input" HBox.hgrow="ALWAYS" />
+                        <Button fx:id="btnSend" mnemonicParsing="false" onAction="#handleSend"
+                                styleClass="composer-send-btn" text="Gửi" />
+                    </children>
+                </HBox>
+            </bottom>
+        </BorderPane>
     </center>
 </BorderPane>
