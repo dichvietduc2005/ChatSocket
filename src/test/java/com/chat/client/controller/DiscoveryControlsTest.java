@@ -1,10 +1,25 @@
 package com.chat.client.controller;
 
+import com.chat.client.ClientMain;
 import com.chat.client.network.UdpDiscovery;
+import com.chat.client.ui.ChatMessageCell;
+import com.chat.client.ui.ChatStyles;
+import com.chat.client.ui.ConversationItem;
+import com.chat.client.ui.ConversationItem.Kind;
+import com.chat.client.ui.ConversationListCell;
+import com.chat.common.model.ChatMessage;
+import com.chat.common.protocol.OpCode;
 import javafx.application.Platform;
+import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListView;
 import javafx.scene.control.TextField;
+import javafx.stage.Stage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -12,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -75,6 +91,139 @@ class DiscoveryControlsTest {
             var port = new TextField("8889");
             var status = new Label();
             return new View(host, port, status, new DiscoveryControls(host, port, status, () -> results));
+        });
+    }
+
+    @Test
+    void customListCellsRenderItemsAndClearWhenEmpty() throws Exception {
+        onFx(() -> {
+            var messageCell = new ChatMessageCell("Thinh", img -> {}, url -> {});
+            var updateMsg = ChatMessageCell.class.getDeclaredMethod("updateItem", ChatMessage.class, boolean.class);
+            updateMsg.setAccessible(true);
+
+            updateMsg.invoke(messageCell, new ChatMessage(OpCode.CHAT_GROUP, "Alice", "Xin chào"), false);
+            assertNotNull(messageCell.getGraphic());
+            updateMsg.invoke(messageCell, new ChatMessage(OpCode.CHAT_MSG, "Thinh", "Alice", "Tin riêng"), false);
+            assertNotNull(messageCell.getGraphic());
+            updateMsg.invoke(messageCell, new ChatMessage(OpCode.JOIN_ROOM, "Server", "dev", "JOINED dev"), false);
+            assertNotNull(messageCell.getGraphic());
+            updateMsg.invoke(messageCell, new ChatMessage(OpCode.ERROR, "Server", "Lỗi phòng"), false);
+            assertNotNull(messageCell.getGraphic());
+            updateMsg.invoke(messageCell, new ChatMessage(OpCode.ADMIN_NOTIFICATION, "ADMIN", "Khẩn cấp"), false);
+            assertNotNull(messageCell.getGraphic());
+            updateMsg.invoke(messageCell, null, true);
+            assertNull(messageCell.getGraphic());
+
+            var convCell = new ConversationListCell();
+            var updateConv = ConversationListCell.class.getDeclaredMethod("updateItem", ConversationItem.class, boolean.class);
+            updateConv.setAccessible(true);
+
+            updateConv.invoke(convCell, new ConversationItem("__ROOM__", Kind.ROOM, "#general", "Nhóm", true, false, 2), false);
+            assertNotNull(convCell.getGraphic());
+            updateConv.invoke(convCell, new ConversationItem("Alice", Kind.USER, "Alice", "Online", true, false, 0), false);
+            assertNotNull(convCell.getGraphic());
+            updateConv.invoke(convCell, null, true);
+            assertNull(convCell.getGraphic());
+            return null;
+        });
+    }
+
+    @Test
+    void fxmlViewsAndThemeStylesheetLoadCleanly() throws Exception {
+        onFx(() -> {
+            FXMLLoader connectLoader = new FXMLLoader(getClass().getResource("/com/chat/client/view/connect_view.fxml"));
+            Parent connectRoot = connectLoader.load();
+            assertNotNull(connectRoot);
+            assertNotNull(connectLoader.getController());
+            Scene connectScene = new Scene(connectRoot);
+            ChatStyles.apply(connectScene);
+            assertTrue(connectScene.getStylesheets().contains(ChatStyles.stylesheetUrl()));
+
+            FXMLLoader chatLoader = new FXMLLoader(getClass().getResource("/com/chat/client/view/chat_view.fxml"));
+            Parent chatRoot = chatLoader.load();
+            assertNotNull(chatRoot);
+            assertNotNull(chatLoader.getController());
+            Scene chatScene = new Scene(chatRoot);
+            ChatStyles.apply(chatScene);
+            assertTrue(chatScene.getStylesheets().contains(ChatStyles.stylesheetUrl()));
+            return null;
+        });
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sidebarRebuildAndSelectionDoNotRecurse() throws Exception {
+        ClientMain app = onFx(() -> {
+            ClientMain instance = new ClientMain();
+
+            var usernameField = ClientMain.class.getDeclaredField("username");
+            usernameField.setAccessible(true);
+            usernameField.set(instance, "Thinh");
+
+            var conversationsField = ClientMain.class.getDeclaredField("conversations");
+            conversationsField.setAccessible(true);
+            var conversations = (Map<String, ObservableList<ChatMessage>>) conversationsField.get(instance);
+            conversations.put("__ROOM__", FXCollections.observableArrayList());
+            conversations.put("__ADMIN__", FXCollections.observableArrayList());
+
+            var buildSidebar = ClientMain.class.getDeclaredMethod("buildSidebar");
+            buildSidebar.setAccessible(true);
+            buildSidebar.invoke(instance);
+
+            var buildMainChatPane = ClientMain.class.getDeclaredMethod("buildMainChatPane", Stage.class);
+            buildMainChatPane.setAccessible(true);
+            buildMainChatPane.invoke(instance, new Object[]{null});
+
+            var rebuildSidebarItems = ClientMain.class.getDeclaredMethod("rebuildSidebarItems");
+            rebuildSidebarItems.setAccessible(true);
+            rebuildSidebarItems.invoke(instance);
+
+            var conversationListField = ClientMain.class.getDeclaredField("conversationList");
+            conversationListField.setAccessible(true);
+            var conversationList = (ListView<ConversationItem>) conversationListField.get(instance);
+
+            ConversationItem selected = conversationList.getSelectionModel().getSelectedItem();
+            assertNotNull(selected);
+            assertEquals("__ROOM__", selected.key());
+
+            var onConversationSelected = ClientMain.class.getDeclaredMethod("onConversationSelected", ConversationItem.class);
+            onConversationSelected.setAccessible(true);
+            onConversationSelected.invoke(instance, selected);
+
+            var addMessage = ClientMain.class.getDeclaredMethod("addMessageToConversation", String.class, ChatMessage.class);
+            addMessage.setAccessible(true);
+            addMessage.invoke(instance, "__ADMIN__", new ChatMessage(OpCode.ADMIN_NOTIFICATION, "ADMIN", "Test"));
+
+            conversationList.getSelectionModel().select(1);
+            return instance;
+        });
+
+        onFx(() -> {
+            var currentKeyField = ClientMain.class.getDeclaredField("currentKey");
+            currentKeyField.setAccessible(true);
+            assertEquals("__ADMIN__", currentKeyField.get(app));
+
+            var unreadCountsField = ClientMain.class.getDeclaredField("unreadCounts");
+            unreadCountsField.setAccessible(true);
+            var unreadCounts = (Map<String, Integer>) unreadCountsField.get(app);
+            assertEquals(0, unreadCounts.get("__ADMIN__"));
+
+            var conversationListField = ClientMain.class.getDeclaredField("conversationList");
+            conversationListField.setAccessible(true);
+            var conversationList = (ListView<ConversationItem>) conversationListField.get(app);
+            ConversationItem selected = conversationList.getSelectionModel().getSelectedItem();
+            assertNotNull(selected);
+            assertEquals("__ADMIN__", selected.key());
+            assertEquals(0, selected.unreadCount());
+
+            var searchFieldRef = ClientMain.class.getDeclaredField("searchField");
+            searchFieldRef.setAccessible(true);
+            ((TextField) searchFieldRef.get(app)).setText("nobody");
+
+            var rebuildSidebarItems = ClientMain.class.getDeclaredMethod("rebuildSidebarItems");
+            rebuildSidebarItems.setAccessible(true);
+            rebuildSidebarItems.invoke(app);
+            return null;
         });
     }
 

@@ -4,30 +4,64 @@
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.TextField?>
+<?import javafx.scene.layout.ColumnConstraints?>
+<?import javafx.scene.layout.GridPane?>
+<?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
-<?import javafx.scene.text.Font?>
 
-<VBox alignment="CENTER" spacing="15.0" xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1" fx:controller="com.chat.client.controller.ConnectController">
-    <padding>
-        <Insets bottom="30.0" left="30.0" right="30.0" top="30.0" />
-    </padding>
+<StackPane styleClass="login-root" prefWidth="480.0" prefHeight="460.0"
+           xmlns="http://javafx.com/javafx/17" xmlns:fx="http://javafx.com/fxml/1"
+           fx:controller="com.chat.client.controller.ConnectController">
     <children>
-        <Label text="JAVA CHAT APPLICATION" textFill="#2c3e50">
-            <font>
-                <Font name="System Bold" size="20.0" />
-            </font>
-        </Label>
-        <TextField fx:id="txtIp" promptText="Server IP" text="127.0.0.1" />
-        <TextField fx:id="txtPort" promptText="Port" text="8889" />
-        <VBox fx:id="discoveryRow" spacing="4">
-            <Label fx:id="lblDiscoveryStatus" wrapText="true" />
+        <VBox maxWidth="420.0" spacing="16.0" styleClass="login-card">
+            <children>
+                <HBox alignment="CENTER_LEFT" spacing="10.0" styleClass="login-header">
+                    <children>
+                        <VBox spacing="2.0">
+                            <children>
+                                <Label styleClass="login-title" text="ChatSocket" />
+                                <Label styleClass="login-subtitle" text="Kết nối Multi-Client Server qua TLS" />
+                            </children>
+                        </VBox>
+                        <Region HBox.hgrow="ALWAYS" />
+                        <Label styleClass="tls-badge" text="TLS Pinning" />
+                    </children>
+                </HBox>
+
+                <GridPane hgap="12.0" vgap="10.0">
+                    <columnConstraints>
+                        <ColumnConstraints minWidth="92.0" />
+                        <ColumnConstraints hgrow="ALWAYS" minWidth="240.0" />
+                    </columnConstraints>
+                    <children>
+                        <Label styleClass="form-label" text="Tên hiển thị" GridPane.columnIndex="0" GridPane.rowIndex="0" />
+                        <TextField fx:id="txtName" promptText="Nhập tên của bạn (Username)" styleClass="form-field"
+                                   GridPane.columnIndex="1" GridPane.rowIndex="0" />
+
+                        <Label styleClass="form-label" text="Server IP" GridPane.columnIndex="0" GridPane.rowIndex="1" />
+                        <TextField fx:id="txtIp" promptText="127.0.0.1 hoặc IP LAN" styleClass="form-field" text="127.0.0.1"
+                                   GridPane.columnIndex="1" GridPane.rowIndex="1" />
+
+                        <Label styleClass="form-label" text="Cổng TLS" GridPane.columnIndex="0" GridPane.rowIndex="2" />
+                        <TextField fx:id="txtPort" promptText="1–65535 (mặc định 8889)" styleClass="form-field" text="8889"
+                                   GridPane.columnIndex="1" GridPane.rowIndex="2" />
+
+                        <Label styleClass="form-label" text="Tìm LAN" GridPane.columnIndex="0" GridPane.rowIndex="3" />
+                        <VBox fx:id="discoveryRow" spacing="6.0" GridPane.columnIndex="1" GridPane.rowIndex="3">
+                            <children>
+                                <Label fx:id="lblDiscoveryStatus" styleClass="form-hint" wrapText="true" />
+                            </children>
+                        </VBox>
+                    </children>
+                </GridPane>
+
+                <Button fx:id="btnConnect" maxWidth="1.7976931348623157E308" mnemonicParsing="false"
+                        onAction="#handleConnect" styleClass="primary-btn" text="KẾT NỐI TLS" />
+
+                <Label fx:id="lblStatus" styleClass="form-error" wrapText="true" />
+            </children>
         </VBox>
-        <TextField fx:id="txtName" promptText="Nhập tên của bạn (Username)" />
-        <Button fx:id="btnConnect" maxWidth="1.7976931348623157E308" mnemonicParsing="false" onAction="#handleConnect" style="-fx-background-color: #3498db; -fx-text-fill: white;" text="KẾT NỐI SERVER">
-            <font>
-                <Font name="System Bold" size="14.0" />
-            </font>
-        </Button>
-        <Label fx:id="lblStatus" textFill="RED" />
     </children>
-</VBox>
+</StackPane>
