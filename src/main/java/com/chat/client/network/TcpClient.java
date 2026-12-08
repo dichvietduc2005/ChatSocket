@@ -16,80 +16,55 @@ import java.net.*;
 import java.util.function.Consumer;
 
 public class TcpClient {
-    // === Cấu hình lấy từ NetworkConstants (Không dùng số cứng) ===
-    private static final int SERVER_PORT = NetworkConstants.TCP_PORT;
     private static final int UDP_BUZZ_PORT = NetworkConstants.UDP_BUZZ_PORT;
 
-    // === TCP/SSL COMPONENTS ===
-    private Socket socket;
-    private SSLSocket sslSocket;
+    private volatile SSLSocket socket;
     private ObjectOutputStream out;
     private ObjectInputStream in;
-    private boolean isRunning = false;
-    private boolean useSSL = false;
-    private Consumer<ChatMessage> onMessageReceived; // Callback để cập nhật giao diện
+    private volatile boolean closed;
+    private volatile Consumer<ChatMessage> onMessageReceived;
 
-    // === UDP & MULTICAST COMPONENTS ===
-    private DatagramSocket buzzSocket;
+    private volatile DatagramSocket buzzSocket;
     private final MulticastAdminListener adminListener = new MulticastAdminListener();
     private Stage primaryStage;
 
-    // ================== 1. PHẦN KẾT NỐI TCP/SSL ==================
+    /** Establishes pinned TLS before any application bytes are sent. */
+    public void connect(String serverIP, int port, String username) throws Exception {
+        var sslContext = SSLUtil.createPinnedClientSSLContext();
+        SSLSocket pending = (SSLSocket) sslContext.getSocketFactory().createSocket();
+        synchronized (this) {
+            if (closed || socket != null) {
+                pending.close();
+                throw new IOException("Chat connection is closed or already established");
+            }
+            socket = pending;
+        }
 
-    public boolean connect(String serverIP, int port, String username) {
-        return connect(serverIP, port, username, false);
+        try {
+            SSLUtil.connectAndHandshake(pending, serverIP, port);
+            in = new ObjectInputStream(pending.getInputStream());
+            out = new ObjectOutputStream(pending.getOutputStream());
+            out.writeObject(new ChatMessage(OpCode.LOGIN, username, "Xin chao Server"));
+            out.flush();
+            pending.setSoTimeout(0);
+        } catch (Exception e) {
+            closeConnection();
+            throw e;
+        }
     }
 
-    public boolean connect(String serverIP, int port, String username, boolean useSSL) {
-        try {
-            this.useSSL = useSSL;
-
-            if (useSSL) {
-                // SSL connection
-                var sslContext = SSLUtil.createClientSSLContext();
-                sslSocket = SSLUtil.createSSLSocket(serverIP, port, sslContext);
-                socket = sslSocket;
-
-                // Đợi một chút để server tạo ObjectOutputStream trước
-                Thread.sleep(100);
-
-                // Client tạo ObjectInputStream trước (để nhận header từ server)
-                in = new ObjectInputStream(sslSocket.getInputStream());
-                out = new ObjectOutputStream(sslSocket.getOutputStream());
-
-                System.out.println("✓ Connected securely with cipher: " + sslSocket.getSession().getCipherSuite());
-            } else {
-                // TCP thường
-                socket = new Socket(serverIP, port);
-                out = new ObjectOutputStream(socket.getOutputStream());
-                in = new ObjectInputStream(socket.getInputStream());
-            }
-
-            isRunning = true;
-
-            // Gửi gói tin LOGIN ngay khi kết nối
-            ChatMessage loginMsg = new ChatMessage(OpCode.LOGIN, username, "Xin chao Server");
-            out.writeObject(loginMsg);
-            out.flush();
-
-            // Bắt đầu luồng lắng nghe tin nhắn từ Server
-            new Thread(this::listenForMessages).start();
-            return true;
-
-        } catch (Exception e) {
-            e.printStackTrace();
-            return false;
-        }
+    public void startReceiving() {
+        Thread.ofVirtual().name("chat-client-reader").start(this::listenForMessages);
     }
 
     public void sendMessage(ChatMessage message) {
         try {
-            if (out != null) {
+            if (!closed && out != null) {
                 out.writeObject(message);
                 out.flush();
             }
         } catch (IOException e) {
-            e.printStackTrace();
+            System.err.println("Could not send chat message: " + e.getMessage());
         }
     }
 
@@ -98,38 +73,40 @@ public class TcpClient {
     }
 
     private void listenForMessages() {
-        while (isRunning) {
-            try {
-                Object obj = in.readObject();
-                if (obj instanceof ChatMessage) {
-                    ChatMessage msg = (ChatMessage) obj;
-                    // Đẩy dữ liệu về giao diện (JavaFX Thread)
+        try {
+            while (!closed) {
+                if (in.readObject() instanceof ChatMessage message) {
                     Platform.runLater(() -> {
-                        if (onMessageReceived != null)
-                            onMessageReceived.accept(msg);
+                        var callback = onMessageReceived;
+                        if (!closed && callback != null) {
+                            callback.accept(message);
+                        }
                     });
                 }
-            } catch (Exception e) {
-                System.out.println("Mat ket noi Server: " + e.getMessage());
-                closeConnection();
-                break;
             }
+        } catch (IOException | ClassNotFoundException e) {
+            if (!closed) {
+                System.err.println("Disconnected from chat server: " + e.getMessage());
+            }
+        } finally {
+            closeConnection();
         }
     }
 
-    public void closeConnection() {
-        isRunning = false;
-        stopMulticastListener();
+    public synchronized void closeConnection() {
+        if (closed) {
+            return;
+        }
+        closed = true;
         try {
-            if (out != null)
-                out.close();
-            if (in != null)
-                in.close();
-            if (socket != null)
+            if (socket != null) {
                 socket.close();
-            stopBuzzListener(); // Dừng luôn UDP
+            }
         } catch (IOException e) {
-            e.printStackTrace();
+            System.err.println("Could not close chat socket: " + e.getMessage());
+        } finally {
+            stopBuzzListener();
+            adminListener.close();
         }
     }
 
@@ -137,7 +114,10 @@ public class TcpClient {
     // (Mình đã sửa lại một chút để nó chạy độc lập không phụ thuộc
     // NetworkConstants)
 
-    public void initBuzzListener(Stage stage) {
+    public synchronized void initBuzzListener(Stage stage) {
+        if (closed) {
+            return;
+        }
         this.primaryStage = stage;
         try {
             buzzSocket = new DatagramSocket(UDP_BUZZ_PORT);
@@ -215,13 +195,16 @@ public class TcpClient {
     }
 
     // ================== 3. MULTICAST ==================
-    public void startMulticastListener(TextArea notificationArea) {
+    public synchronized void startMulticastListener(TextArea notificationArea) {
+        if (closed) {
+            return;
+        }
         try {
-            adminListener.start(message -> {
+            adminListener.start(Platform::runLater, message -> {
                 if (notificationArea == null) {
                     System.out.println("🔔 ADMIN: " + message.getContent());
                 } else {
-                    Platform.runLater(() -> notificationArea.appendText("🔔 ADMIN: " + message.getContent() + "\n"));
+                    notificationArea.appendText("🔔 ADMIN: " + message.getContent() + "\n");
                 }
             });
         } catch (IOException e) {
@@ -229,7 +212,4 @@ public class TcpClient {
         }
     }
 
-    public void stopMulticastListener() {
-        adminListener.stop();
-    }
 }

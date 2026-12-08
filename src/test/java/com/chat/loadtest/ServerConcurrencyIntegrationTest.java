@@ -18,13 +18,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ServerConcurrencyIntegrationTest {
@@ -34,11 +37,26 @@ class ServerConcurrencyIntegrationTest {
 
     @Test
     void fixedAndVirtualModesHandleSslClientsAndProduceMaskedArtifacts() throws Exception {
-        runRoundtripVerification(ServerConfig.ExecutorMode.FIXED, 20, "fixed");
-        runRoundtripVerification(ServerConfig.ExecutorMode.VIRTUAL, 150, "virtual");
+        runRoundtripVerification(ServerConfig.ExecutorMode.FIXED, 20, "fixed", true);
+        runRoundtripVerification(ServerConfig.ExecutorMode.VIRTUAL, 150, "virtual", true);
     }
 
-    private void runRoundtripVerification(ServerConfig.ExecutorMode mode, int clientCount, String tag) throws Exception {
+    @Test
+    void fullModeWithDiscoveryHandlesConcurrentTlsSessionsInBothExecutorModes() throws Exception {
+        runRoundtripVerification(ServerConfig.ExecutorMode.FIXED, 12, "full-fixed", false);
+        runRoundtripVerification(ServerConfig.ExecutorMode.VIRTUAL, 24, "full-virtual", false);
+    }
+
+    private ChatMessage nextChatReply(ObjectInputStream in, Predicate<ChatMessage> expected) throws Exception {
+        ChatMessage message;
+        do {
+            message = assertInstanceOf(ChatMessage.class, in.readObject());
+        } while (!expected.test(message));
+        return message;
+    }
+
+    private void runRoundtripVerification(ServerConfig.ExecutorMode mode, int clientCount, String tag,
+                                          boolean loadTest) throws Exception {
         Path logPath = tempDir.resolve("events-" + tag + ".jsonl");
         Path metricsPath = tempDir.resolve("metrics-" + tag + ".json");
 
@@ -52,13 +70,15 @@ class ServerConcurrencyIntegrationTest {
                 "changeme",
                 logPath,
                 metricsPath,
-                true,
+                loadTest,
                 true,
                 false,
                 5000
         );
 
-        SSLContext clientContext = SSLUtil.createClientSSLContext("client-truststore.jks", "changeme");
+        SSLContext clientContext = loadTest
+                ? SSLUtil.createClientSSLContext("client-truststore.jks", "changeme")
+                : SSLUtil.createPinnedClientSSLContext("client-truststore.jks", "changeme");
         AtomicInteger successCount = new AtomicInteger(0);
 
         try (ServerMain.RunningServer server = ServerMain.startServer(config);
@@ -82,17 +102,21 @@ class ServerConcurrencyIntegrationTest {
                         out.writeObject(new ChatMessage(OpCode.LOGIN, username, "hi"));
                         out.flush();
 
-                        Object loginReply = in.readObject();
-                        assertTrue(loginReply instanceof ChatMessage);
-                        assertEquals(OpCode.SUCCESS, ((ChatMessage) loginReply).getOpCode());
+                        if (loadTest) {
+                            assertEquals(OpCode.SUCCESS, assertInstanceOf(ChatMessage.class, in.readObject()).getOpCode());
+                        } else {
+                            // Full mode confirms login by publishing the user's presence.
+                            nextChatReply(in, message -> message.getOpCode() == OpCode.USER_LIST
+                                    && Arrays.stream(message.getContent().split(",")).anyMatch(user -> user.startsWith(username + ":")));
+                        }
 
                         String probe = "PROBE|" + idx;
                         out.writeObject(new ChatMessage(OpCode.CHAT_MSG, username, username, probe));
                         out.flush();
 
-                        Object echoReply = in.readObject();
-                        assertTrue(echoReply instanceof ChatMessage);
-                        assertEquals(probe, ((ChatMessage) echoReply).getContent());
+                        ChatMessage echoReply = loadTest ? assertInstanceOf(ChatMessage.class, in.readObject())
+                                : nextChatReply(in, message -> message.getOpCode() == OpCode.CHAT_MSG);
+                        assertEquals(probe, echoReply.getContent());
 
                         out.writeObject(new ChatMessage(OpCode.LOGOUT, username, "bye"));
                         out.flush();

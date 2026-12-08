@@ -87,6 +87,9 @@ mvn exec:java "-Dexec.mainClass=com.chat.server.ServerMain" "-Dexec.args=--host 
 ```
 
 ### 4.3 Chạy Client JavaFX GUI
+
+Đặt bản tin cậy của `client-truststore.jks` cạnh `pom.xml` hoặc cấu hình `CHAT_TRUSTSTORE`. Dùng truststore tương ứng với chứng chỉ đang phục vụ ở server.
+
 ```powershell
 mvn javafx:run
 ```
@@ -116,7 +119,7 @@ mvn test-compile exec:java "-Dexec.mainClass=com.chat.loadtest.BenchmarkComparis
 | **HTTP / WebSocket** | `8080` / `8887` | Truyền tệp tĩnh/upload ảnh & stream log realtime |
 | **gRPC** | `50051` | CensorBot lọc từ ngữ vi phạm |
 
-Xem cấu hình discovery, khóa HMAC và TTL trong [hướng dẫn triển khai](IMPLEMENTATION_GUIDE.md#2-khám-phá-dịch-vụ-lan-kan-210).
+Xem yêu cầu nâng cấp đồng thời, cấu hình discovery, khóa Ed25519, truststore và TTL trong [hướng dẫn triển khai](IMPLEMENTATION_GUIDE.md#2-khám-phá-dịch-vụ-lan-kan-210).
 
 ---
 

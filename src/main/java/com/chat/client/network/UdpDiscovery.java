@@ -1,5 +1,6 @@
 package com.chat.client.network;
 
+import com.chat.common.protocol.DiscoveryProtocol;
 import com.chat.common.protocol.LanMulticast;
 import com.chat.common.protocol.NetworkConstants;
 
@@ -12,25 +13,33 @@ import java.net.InterfaceAddress;
 import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.SocketTimeoutException;
-import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
+import java.util.function.LongSupplier;
 
 public final class UdpDiscovery {
     public static final int REQUEST_INTERVAL_SECONDS = 5;
+    private static final Duration RECEIVE_WINDOW = Duration.ofMillis(900);
+    private static final long REQUEST_INTERVAL_NS = Duration.ofSeconds(REQUEST_INTERVAL_SECONDS).toNanos();
+    private static final int MAX_RESULTS = 128;
+    private static final UdpDiscovery DEFAULT = new UdpDiscovery(UdpDiscovery::configuredScan, System::nanoTime);
 
-    private static final long RECEIVE_WINDOW_NS = TimeUnit.MILLISECONDS.toNanos(900);
-    private static final long REQUEST_INTERVAL_NS = TimeUnit.SECONDS.toNanos(REQUEST_INTERVAL_SECONDS);
-    private static final Pattern RESPONSE = Pattern.compile(NetworkConstants.DISCOVERY_RESPONSE + " ([0-9]{1,5})");
+    private final Scan scan;
+    private final LongSupplier clock;
+    private CompletableFuture<List<Server>> lastScan;
+    private long lastRequestNanos;
 
-    private static CompletableFuture<List<Server>> lastScan;
-    private static long lastRequestNanos;
+    @FunctionalInterface
+    interface Scan {
+        List<Server> run(Runnable sent) throws IOException;
+    }
 
-    private UdpDiscovery() {
+    UdpDiscovery(Scan scan, LongSupplier clock) {
+        this.scan = scan;
+        this.clock = clock;
     }
 
     public record Server(Inet4Address address, int port) {
@@ -44,75 +53,82 @@ public final class UdpDiscovery {
         }
     }
 
-    /** Calls made during the cooldown share the previous scan and send no extra packets. */
-    public static synchronized CompletableFuture<List<Server>> discoverServers() {
-        if (lastScan == null || (lastScan.isDone() && System.nanoTime() - lastRequestNanos >= REQUEST_INTERVAL_NS)) {
-            lastRequestNanos = System.nanoTime();
-            lastScan = CompletableFuture.supplyAsync(UdpDiscovery::scan);
+    public static CompletableFuture<List<Server>> discoverServers() {
+        return DEFAULT.discover();
+    }
+
+    /** One request per five seconds and a 900 ms receive window. Results are unverified connection candidates. */
+    synchronized CompletableFuture<List<Server>> discover() {
+        long now = clock.getAsLong();
+        if (lastScan == null || (lastScan.isDone() && now - lastRequestNanos >= REQUEST_INTERVAL_NS)) {
+            lastRequestNanos = now;
+            lastScan = new CompletableFuture<>();
+            CompletableFuture<List<Server>> result = lastScan;
+            Thread.ofVirtual().name("udp-discovery-scan").start(() -> {
+                try {
+                    result.complete(scan.run(this::recordSend));
+                } catch (IOException | RuntimeException e) {
+                    result.completeExceptionally(e);
+                }
+            });
         }
         return lastScan.copy();
     }
 
-    public static CompletableFuture<String> discoverServer() {
-        return discoverServers().thenApply(servers -> servers.isEmpty() ? null : servers.getFirst().toString());
+    private synchronized void recordSend() {
+        lastRequestNanos = clock.getAsLong();
     }
 
-    public static CompletableFuture<String> discoverServer(int timeoutMs) {
-        return discoverServer().completeOnTimeout(null, timeoutMs, TimeUnit.MILLISECONDS);
+    private static List<Server> configuredScan(Runnable sent) throws IOException {
+        var localAddress = LanMulticast.configuredAddress();
+        String mode = System.getenv("CHAT_DISCOVERY_MODE");
+        if (mode != null && !mode.isBlank() && !mode.strip().equalsIgnoreCase("multicast")
+                && !mode.strip().equalsIgnoreCase("broadcast")) {
+            throw new IllegalArgumentException("CHAT_DISCOVERY_MODE must be multicast or broadcast");
+        }
+        boolean broadcast = mode != null && mode.strip().equalsIgnoreCase("broadcast");
+        InetAddress target = broadcast ? broadcastAddress(localAddress)
+                : InetAddress.getByName(NetworkConstants.DISCOVERY_MULTICAST_ADDRESS);
+        return scan(localAddress, new InetSocketAddress(target, NetworkConstants.UDP_DISCOVERY_PORT), sent);
     }
 
-    private static List<Server> scan() {
-        Set<Server> servers = new LinkedHashSet<>();
+    static List<Server> scan(Inet4Address localAddress, InetSocketAddress target, Runnable sent) throws IOException {
         try (MulticastSocket socket = new MulticastSocket(null)) {
-            var localAddress = LanMulticast.configuredAddress();
-            NetworkInterface network = localAddress == null ? null : NetworkInterface.getByInetAddress(localAddress);
             socket.bind(new InetSocketAddress(localAddress, 0));
             socket.setTimeToLive(1);
             socket.setBroadcast(true);
-            if (network != null) {
-                socket.setNetworkInterface(network);
+            if (localAddress != null) {
+                socket.setNetworkInterface(NetworkInterface.getByInetAddress(localAddress));
             }
 
-            InetAddress target = targetAddress(localAddress, network);
-            byte[] request = NetworkConstants.DISCOVERY_REQUEST.getBytes(StandardCharsets.UTF_8);
-            socket.send(new DatagramPacket(request, request.length, target, NetworkConstants.UDP_DISCOVERY_PORT));
-            long sentAt = System.nanoTime();
-            synchronized (UdpDiscovery.class) {
-                lastRequestNanos = sentAt;
-            }
+            String nonce = DiscoveryProtocol.newNonce();
+            byte[] request = DiscoveryProtocol.request(nonce);
+            socket.send(new DatagramPacket(request, request.length, target));
+            sent.run();
 
-            collectResponses(socket, servers, sentAt + RECEIVE_WINDOW_NS);
-        } catch (IOException | IllegalArgumentException e) {
-            System.err.println("UDP Discovery failed: " + e.getMessage());
+            return collectResponses(socket, target.getPort(), nonce);
         }
-        return List.copyOf(servers);
     }
 
-    private static InetAddress targetAddress(Inet4Address localAddress, NetworkInterface network) throws IOException {
-        String mode = System.getenv("CHAT_DISCOVERY_MODE");
-        if (mode == null || mode.isBlank() || mode.strip().equalsIgnoreCase("multicast")) {
-            return InetAddress.getByName(NetworkConstants.DISCOVERY_MULTICAST_ADDRESS);
-        }
-        if (!mode.strip().equalsIgnoreCase("broadcast")) {
-            throw new IllegalArgumentException("CHAT_DISCOVERY_MODE must be multicast or broadcast");
-        }
-        if (network != null) {
-            for (InterfaceAddress address : network.getInterfaceAddresses()) {
-                if (address.getAddress().equals(localAddress) && address.getBroadcast() != null) {
-                    return address.getBroadcast();
+    private static InetAddress broadcastAddress(Inet4Address address) throws IOException {
+        if (address != null) {
+            for (InterfaceAddress bound : NetworkInterface.getByInetAddress(address).getInterfaceAddresses()) {
+                if (bound.getAddress().equals(address) && bound.getBroadcast() != null) {
+                    return bound.getBroadcast();
                 }
             }
         }
         return InetAddress.getByName("255.255.255.255");
     }
 
-    private static void collectResponses(MulticastSocket socket, Set<Server> servers, long deadline)
-            throws IOException {
-        byte[] buffer = new byte[NetworkConstants.DISCOVERY_RESPONSE.length() + 7];
+    private static List<Server> collectResponses(MulticastSocket socket, int sourcePort, String nonce) throws IOException {
+        Set<Server> servers = new LinkedHashSet<>();
+        byte[] buffer = new byte[DiscoveryProtocol.MAX_PACKET_BYTES + 1];
         DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
-        long remainingNanos;
-        while ((remainingNanos = deadline - System.nanoTime()) > 0) {
-            socket.setSoTimeout((int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(remainingNanos)));
+        long deadline = System.nanoTime() + RECEIVE_WINDOW.toNanos();
+        long remaining;
+        while (servers.size() < MAX_RESULTS && (remaining = deadline - System.nanoTime()) > 0) {
+            socket.setSoTimeout((int) Math.max(1, Duration.ofNanos(remaining).toMillis()));
             packet.setLength(buffer.length);
             try {
                 socket.receive(packet);
@@ -120,16 +136,14 @@ public final class UdpDiscovery {
                 continue;
             }
 
-            if (packet.getPort() == NetworkConstants.UDP_DISCOVERY_PORT
-                    && packet.getAddress() instanceof Inet4Address address) {
-                var matcher = RESPONSE.matcher(new String(buffer, 0, packet.getLength(), StandardCharsets.UTF_8));
-                if (matcher.matches()) {
-                    int port = Integer.parseInt(matcher.group(1));
-                    if (port > 0 && port <= 65535) {
-                        servers.add(new Server(address, port));
-                    }
+            if (packet.getPort() == sourcePort && packet.getAddress() instanceof Inet4Address address
+                    && packet.getLength() <= DiscoveryProtocol.MAX_PACKET_BYTES) {
+                int port = DiscoveryProtocol.responsePort(buffer, packet.getLength(), nonce);
+                if (port > 0) {
+                    servers.add(new Server(address, port));
                 }
             }
         }
+        return List.copyOf(servers);
     }
 }

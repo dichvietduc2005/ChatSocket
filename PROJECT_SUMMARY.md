@@ -33,7 +33,7 @@ Dự án chat đa tính năng với Socket Programming - Tất cả tính năng 
 ### 4. UDP Multicast Admin ✅
 - **Address**: 230.0.0.1:9997
 - **Features**:
-  - Server gửi thông báo UTF-8 có chữ ký HMAC, với TTL 1 hoặc 4
+  - Server gửi thông báo UTF-8 có chữ ký Ed25519, với TTL 1 hoặc 4
   - Hiển thị thông báo khẩn cấp trong cửa sổ chat và bỏ qua gói phát lại
   - Console mode cho demo
 

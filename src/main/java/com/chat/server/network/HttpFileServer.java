@@ -12,33 +12,26 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 
-public class HttpFileServer implements Runnable { // Thêm Runnable để chạy cùng ServerMain
+public class HttpFileServer implements AutoCloseable {
     private static final int PORT = 8080; 
     private static final String UPLOAD_DIR = "server_files"; 
 
-    @Override
-    public void run() {
-        start();
+    private HttpServer server;
+
+    public void start() throws IOException {
+        Files.createDirectories(Path.of(UPLOAD_DIR));
+        server = HttpServer.create(new InetSocketAddress(PORT), 0);
+        server.createContext("/upload", new UploadHandler());
+        server.createContext("/files/", new StaticFileHandler());
+        server.start();
+        System.out.println("HTTP File Server started on port " + PORT);
     }
 
-    public void start() {
-        try {   
-            File dir = new File(UPLOAD_DIR);
-            if (!dir.exists()) dir.mkdirs();
-
-            HttpServer server = HttpServer.create(new InetSocketAddress(PORT), 0);
-
-            // Endpoint để Client upload ảnh
-            server.createContext("/upload", new UploadHandler());
-            
-            // Endpoint để Client tải/xem ảnh (Đổi thành /files/ cho khớp link trả về)
-            server.createContext("/files/", new StaticFileHandler());
-
-            server.setExecutor(null); 
-            System.out.println("HTTP File Server started on port " + PORT);
-            server.start();
-        } catch (IOException e) {
-            e.printStackTrace();
+    @Override
+    public void close() {
+        if (server != null) {
+            server.stop(0);
+            server = null;
         }
     }
 

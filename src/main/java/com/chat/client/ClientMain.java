@@ -93,14 +93,15 @@ public class ClientMain extends Application {
     private int serverPort = SERVER_PORT;
     
     // --- NETWORK ---
-    private SSLSocket sslSocket;
-    private ObjectOutputStream out;
+    private volatile SSLSocket sslSocket;
+    private boolean connectionClosed;
+    private volatile ObjectOutputStream out;
     private ObjectInputStream in;
     private String username;
     private String userEmail; // [MỚI] Email người dùng
     
     // --- BUZZ ---
-    private DatagramSocket buzzSocket;
+    private volatile DatagramSocket buzzSocket;
     
     // --- MULTICAST ADMIN LISTENER ---
     private final MulticastAdminListener adminListener = new MulticastAdminListener();
@@ -144,7 +145,8 @@ public class ClientMain extends Application {
         grid.add(ipField, 1, 2);
         grid.add(portLabel, 0, 3);
         grid.add(portField, 1, 3);
-        grid.add(new DiscoveryControls(ipField, portField, infoLabel), 1, 4);
+        DiscoveryControls discovery = new DiscoveryControls(ipField, portField, infoLabel);
+        grid.add(discovery, 1, 4);
         grid.add(infoLabel, 0, 5, 2, 1);
         
         ButtonType loginButtonType = new ButtonType("Kết nối", ButtonBar.ButtonData.OK_DONE);
@@ -161,6 +163,7 @@ public class ClientMain extends Application {
         });
         
         var result = dialog.showAndWait();
+        discovery.dispose();
         if (result.isPresent() && !result.get().trim().isEmpty()) {
             username = result.get().trim();
             userEmail = emailField.getText().trim(); // [MỚI] Lưu email
@@ -203,7 +206,8 @@ public class ClientMain extends Application {
         currentTargetLabel = new Label("Đang chat: " + CHAT_GENERAL_KEY);
         currentTargetLabel.setStyle("-fx-font-weight: bold; -fx-text-fill: #555;");
 
-        header.getChildren().addAll(logoLabel, spacer, currentTargetLabel);
+        statusLabel = new Label("Đang kết nối TLS…");
+        header.getChildren().addAll(logoLabel, statusLabel, spacer, currentTargetLabel);
         Label emergency = new Label();
         emergency.setId("admin-emergency");
         emergency.setWrapText(true);
@@ -292,22 +296,20 @@ public class ClientMain extends Application {
         bottomBox.getChildren().addAll(fileBtn, buzzBtn, inputField, sendBtn);
         root.setBottom(bottomBox);
 
-        // 3. Kết nối
-        new Thread(this::connectToServer).start();
-
         // 4. Show Window
         Scene scene = new Scene(root, 750, 550);
         primaryStage.setTitle("Chat Client: " + username);
         primaryStage.setScene(scene);
-        primaryStage.setOnCloseRequest(e -> closeConnection());
+        primaryStage.setOnHidden(e -> closeConnection());
         primaryStage.show();
+        Thread.ofVirtual().name("chat-client-connect").start(this::connectToServer);
 
         try {
-            adminListener.start(message -> Platform.runLater(() -> {
+            adminListener.start(Platform::runLater, message -> {
                 addMessageToConversation("🔔 ADMIN CHAT", message);
                 emergency.setText("Khẩn cấp: " + message.getContent());
                 emergency.setVisible(true);
-            }));
+            });
         } catch (IOException e) {
             System.err.println("Failed to start Multicast Admin Listener: " + e.getMessage());
         }
@@ -326,14 +328,16 @@ public class ClientMain extends Application {
     // [CẬP NHẬT] Xử lý đóng kết nối êm đẹp - SSL/TLS
     private void connectToServer() {
         try {
-            // Kết nối SSL/TLS
-            var sslContext = SSLUtil.createClientSSLContext();
-            sslSocket = SSLUtil.createSSLSocket(serverHost, serverPort, sslContext);
-            
-            // Đợi một chút để SSL handshake hoàn tất
-            Thread.sleep(100);
-            
-            // Tạo streams
+            var sslContext = SSLUtil.createPinnedClientSSLContext();
+            synchronized (this) {
+                if (connectionClosed) {
+                    return;
+                }
+                sslSocket = (SSLSocket) sslContext.getSocketFactory().createSocket();
+            }
+            SSLUtil.connectAndHandshake(sslSocket, serverHost, serverPort);
+
+            // Read the stream header while the startup timeout is still active.
             in = new ObjectInputStream(sslSocket.getInputStream());
             out = new ObjectOutputStream(sslSocket.getOutputStream());
             
@@ -343,6 +347,8 @@ public class ClientMain extends Application {
             loginMsg.setSenderEmail(userEmail); // [MỚI] Gửi email kèm login
             out.writeObject(loginMsg);
             out.flush();
+            sslSocket.setSoTimeout(0);
+            Platform.runLater(() -> statusLabel.setText("Đã kết nối TLS"));
 
             // Khởi động Buzz listener
             initBuzzListener();
@@ -388,11 +394,14 @@ public class ClientMain extends Application {
                 }
             }
         } catch (Exception e) {
-            // Chỉ in lỗi nếu socket chưa đóng (Lỗi kết nối thật sự)
-            if (sslSocket != null && !sslSocket.isClosed()) {
-                e.printStackTrace();
-            }
+            Platform.runLater(() -> {
+                if (mainStage.isShowing()) {
+                    statusLabel.setText("Kết nối TLS thất bại");
+                    statusLabel.setTooltip(new Tooltip(e.getMessage()));
+                }
+            });
         } finally {
+            closeChatSocket();
             stopBuzzListener();
         }
     }
@@ -492,21 +501,27 @@ public class ClientMain extends Application {
     }
 
     private void closeConnection() {
-        adminListener.stop();
-        try {
-            if (out != null) {
-                out.writeObject(new ChatMessage(OpCode.LOGOUT, username, null, null));
-                out.flush();
-            }
-            if (sslSocket != null) sslSocket.close();
-            stopBuzzListener();
+        closeChatSocket();
+        adminListener.close();
+        stopBuzzListener();
+    }
 
-        } catch (Exception e) {}
-        System.exit(0);
+    private synchronized void closeChatSocket() {
+        connectionClosed = true;
+        if (sslSocket != null) {
+            try {
+                sslSocket.close();
+            } catch (IOException e) {
+                System.err.println("Could not close chat socket: " + e.getMessage());
+            }
+        }
     }
     
     // --- BUZZ FUNCTIONS ---
-    private void initBuzzListener() {
+    private synchronized void initBuzzListener() {
+        if (connectionClosed) {
+            return;
+        }
         try {
             buzzSocket = new DatagramSocket(NetworkConstants.UDP_BUZZ_PORT);
             new Thread(this::listenForBuzz).start();

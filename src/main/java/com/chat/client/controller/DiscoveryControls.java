@@ -3,6 +3,10 @@ package com.chat.client.controller;
 import com.chat.client.network.UdpDiscovery;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
+import javafx.beans.value.ChangeListener;
+import javafx.event.EventHandler;
+import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -11,10 +15,30 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.util.Duration;
 
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+
 public final class DiscoveryControls extends HBox {
     private final ComboBox<UdpDiscovery.Server> servers = new ComboBox<>();
+    private final PauseTransition cooldown = new PauseTransition(Duration.seconds(UdpDiscovery.REQUEST_INTERVAL_SECONDS));
+    private boolean disposed;
+    private final EventHandler<WindowEvent> onHidden = event -> dispose();
+    private final ChangeListener<Window> windowChanged = (property, previous, window) -> {
+        if (previous != null) {
+            previous.removeEventHandler(WindowEvent.WINDOW_HIDDEN, onHidden);
+        }
+        if (window != null && !disposed) {
+            window.addEventHandler(WindowEvent.WINDOW_HIDDEN, onHidden);
+        }
+    };
 
     public DiscoveryControls(TextField host, TextField port, Label status) {
+        this(host, port, status, UdpDiscovery::discoverServers);
+    }
+
+    DiscoveryControls(TextField host, TextField port, Label status,
+                      Supplier<CompletableFuture<List<UdpDiscovery.Server>>> discover) {
         super(8);
         servers.setPromptText("Chọn server trong LAN");
         servers.setAccessibleText("Server tìm thấy trong mạng LAN");
@@ -23,39 +47,59 @@ public final class DiscoveryControls extends HBox {
 
         Button scan = new Button("Tìm lại");
         getChildren().addAll(servers, scan);
+        cooldown.setOnFinished(event -> scan.setDisable(false));
+        sceneProperty().addListener((property, previous, scene) -> {
+            if (previous != null) {
+                previous.windowProperty().removeListener(windowChanged);
+                windowChanged.changed(previous.windowProperty(), previous.getWindow(), null);
+                dispose();
+            }
+            if (scene != null && !disposed) {
+                scene.windowProperty().addListener(windowChanged);
+                windowChanged.changed(scene.windowProperty(), null, scene.getWindow());
+            }
+        });
 
         servers.valueProperty().addListener((property, previous, selected) -> {
-            if (selected != null) {
+            if (!disposed && selected != null) {
                 host.setText(selected.host());
                 port.setText(Integer.toString(selected.port()));
             }
         });
         scan.setOnAction(event -> {
-            String initialHost = host.getText();
-            String initialPort = port.getText();
+            if (disposed) {
+                return;
+            }
             scan.setDisable(true);
-            PauseTransition cooldown = new PauseTransition(Duration.seconds(UdpDiscovery.REQUEST_INTERVAL_SECONDS));
-            cooldown.setOnFinished(done -> scan.setDisable(false));
-            cooldown.play();
             status.setText("Đang tìm server trong mạng nội bộ...");
-            UdpDiscovery.discoverServers().whenComplete((found, error) -> Platform.runLater(() -> {
-                if (error != null || found.isEmpty()) {
-                    servers.getItems().clear();
-                    status.setText("Chưa tìm thấy server. Bạn có thể thử lại hoặc nhập IP và cổng.");
+            discover.get().whenComplete((found, error) -> Platform.runLater(() -> {
+                if (disposed) {
                     return;
                 }
+                cooldown.playFromStart();
                 servers.getSelectionModel().clearSelection();
-                servers.getItems().setAll(found);
-                status.setText("Tìm thấy " + found.size() + " server trong mạng nội bộ.");
-                if (initialHost.equals(host.getText()) && initialPort.equals(port.getText())) {
-                    servers.getSelectionModel().selectFirst();
+                servers.getItems().clear();
+                if (error != null) {
+                    status.setText("Không thể tìm server. Hãy kiểm tra cấu hình mạng hoặc nhập địa chỉ.");
+                } else if (found.isEmpty()) {
+                    status.setText("Chưa tìm thấy server. Bạn có thể thử lại hoặc nhập IP và cổng.");
+                } else {
+                    servers.getItems().setAll(found);
+                    status.setText("Đã tìm thấy " + found.size() + " địa chỉ. Hãy chọn server để kết nối.");
                 }
             }));
         });
         scan.fire();
     }
 
-    boolean isDiscovered(String host, int port) {
-        return servers.getItems().stream().anyMatch(server -> server.host().equals(host) && server.port() == port);
+    public void dispose() {
+        disposed = true;
+        var scene = getScene();
+        if (scene != null) {
+            scene.windowProperty().removeListener(windowChanged);
+            windowChanged.changed(scene.windowProperty(), scene.getWindow(), null);
+        }
+        cooldown.stop();
+        setDisable(true);
     }
 }

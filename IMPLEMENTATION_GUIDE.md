@@ -36,164 +36,57 @@ tcpClient.stopBuzzListener();
 
 ## 2. Khám phá dịch vụ LAN (KAN-210)
 
-Khi mở màn hình kết nối, client gửi một gói `DISCOVER chat` tới nhóm `239.1.2.4:16001` (TTL 1). Server chờ ngẫu nhiên 0–300 ms rồi phản hồi unicast `SERVICE chat <port>` về địa chỉ và cổng nguồn của client. `<port>` là cổng TLS mà server đã bind, kể cả khi cấu hình cổng động.
+Client gửi `DISCOVER chat <nonce>` đến `239.1.2.4:16001` (TTL 1). Server chờ ngẫu nhiên 0–300 ms và phản hồi unicast `SERVICE chat <port> <nonce>` về cổng nguồn của client. `<port>` là cổng TLS server đã bind. Nonce gồm 32 ký tự hex và được tạo mới cho mỗi lượt tìm.
 
-Client lấy IP từ gói phản hồi, bỏ qua phản hồi sai định dạng và gộp các địa chỉ trùng IP/cổng. Danh sách server tìm được xuất hiện trên màn hình kết nối. Chọn một server để điền IP và cổng tự động. Nút **Tìm lại** gửi tối đa một yêu cầu mỗi 5 giây.
+Client thu thập phản hồi trong 900 ms, bỏ qua nonce sai, gói sai định dạng và địa chỉ IP/cổng trùng. Mỗi client gửi tối đa một yêu cầu mỗi 5 giây. Server xử lý tối đa 64 yêu cầu trong một cửa sổ một giây, với tối đa 8 yêu cầu trên mỗi IP và 128 phản hồi đang chờ. Màn hình liệt kê địa chỉ tìm được để người dùng chọn. Client xác thực chứng chỉ TLS đã được cấp tin cậy trước khi gửi thông tin đăng nhập.
 
-- Đặt `CHAT_DISCOVERY_MODE=broadcast` trên client để gửi broadcast thay cho multicast. Server nhận cả hai loại yêu cầu trên UDP `16001`.
-- Có thể đặt `CHAT_LAN_IP` là địa chỉ IPv4 cục bộ của card mạng cần dùng trên từng máy, ví dụ khi có thêm card VPN. Giá trị này cũng áp dụng cho thông báo khẩn cấp.
+- Đặt `CHAT_DISCOVERY_MODE=broadcast` trên client để gửi broadcast. Server nhận multicast và broadcast trên UDP `16001`.
+- Đặt `CHAT_LAN_IP` thành IPv4 cục bộ của card cần dùng nếu máy có nhiều card mạng. Giá trị dùng chung cho discovery và multicast thông báo.
+
+### Nâng cấp client và server cùng lúc
+
+KAN-210 yêu cầu UDP `16001` và nhóm `239.1.2.4`. Bản mới thay giao thức broadcast cổng `9999` bằng khung có nonce. Client và server cũ không thể tự tìm thấy phiên bản mới. Nâng cấp đồng thời cả hai phía, cho phép UDP `16001` trên mạng thử nghiệm và dùng bản mới cho tất cả client nhận thông báo. Các gói thông báo HMAC từ bản cũ cũng phải được thay bằng phiên bản ký Ed25519.
 
 ---
 
 ## 3. Thông báo khẩn cấp qua Multicast (KAN-209)
 
-Server phát UDP multicast đến `230.0.0.1:9997`. Mỗi gói có mã nhận dạng UUID (`msgId`), timestamp theo mili giây, văn bản UTF-8 và chữ ký HMAC-SHA-256. Client xác thực chữ ký, loại gói quá 30 giây, timestamp đi trước quá 5 giây và thông báo đã hiển thị, đồng thời giới hạn hiển thị một thông báo mỗi giây.
+Server phát đến `230.0.0.1:9997`. Khung `CSA2` gồm UUID, timestamp UTC theo mili giây, nội dung UTF-8 và chữ ký Ed25519. Mạng LAN có thể chứa bên gửi không tin cậy, kể cả máy đã cài client. Chỉ server giữ khóa ký riêng. Client nhận khóa công khai từ người quản trị qua kênh đáng tin cậy, nên việc sở hữu client không cấp quyền ký.
 
-Trước khi khởi động, thiết lập cùng khóa Base64 trong `CHAT_ADMIN_MULTICAST_KEY` ở cả server và client. Tạo khóa ngẫu nhiên 32 byte trên server rồi cung cấp cùng giá trị cho các client tin cậy. Ai có khóa chung đều có thể ký thông báo.
+Tạo cặp khóa trên server sau khi biên dịch:
 
 ```powershell
-$keyBytes = New-Object byte[] 32
-$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($keyBytes)
-$rng.Dispose()
-$env:CHAT_ADMIN_MULTICAST_KEY = [Convert]::ToBase64String($keyBytes)
+java -cp target/classes com.chat.common.crypto.AdminSigningKeys admin-private.pk8 admin-public.der
+$env:CHAT_ADMIN_PRIVATE_KEY_FILE = (Resolve-Path .\admin-private.pk8).Path
+$env:CHAT_ADMIN_MULTICAST_TTL = '1'
+chcp 65001
 ```
 
-TTL mặc định là `1`. Đặt `CHAT_ADMIN_MULTICAST_TTL=4` ở server trước khi chạy để dùng TTL 4. Với server chạy chế độ đầy đủ, gõ nội dung có dấu trong console và nhấn Enter. Trên Windows, chạy `chcp 65001` trong terminal server trước khi khởi động để nhập tiếng Việt qua UTF-8. Thông báo hợp lệ xuất hiện ở đầu cửa sổ chat và được lưu trong kênh **ADMIN CHAT**. Để kiểm tra TTL trên Wireshark, dùng bộ lọc `ip.dst == 230.0.0.1 && udp.dstport == 9997` và xem trường `ip.ttl`.
-\\
----
+Giới hạn quyền đọc tệp `admin-private.pk8` cho tài khoản chạy server. Cấp `admin-public.der` cho client, rồi đặt biến sau trong terminal của từng client:
 
-## 4. SSL/TLS - Mã hóa truyền thông
-
-### Tính năng
-- Tất cả TCP traffic được mã hóa TLS
-- Tạo keystore tự ký (self-signed)
-- Hỗ trợ cả server (keystore) và client (truststore)
-
-### Setup - Tạo Keystore
-
-#### Windows
-```bash
-create-keystore.bat
+```powershell
+$env:CHAT_ADMIN_PUBLIC_KEY_FILE = (Resolve-Path .\admin-public.der).Path
 ```
 
-#### Linux/macOS
-```bash
-chmod +x create-keystore.sh
-./create-keystore.sh
-```
+Client kiểm tra chữ ký trước khi xét UUID. Cửa sổ timestamp chấp nhận tối đa 30 giây trong quá khứ và 5 giây trong tương lai. Client lưu tối đa 1.024 UUID đã xác thực, kể cả tin bị giới hạn hiển thị. Cache giữ nguyên khi khởi động lại listener trong cùng phiên ứng dụng. Khi tiến trình client khởi động lại, cache bắt đầu trống và giới hạn timestamp tiếp tục áp dụng. Client đồng bộ đồng hồ và hiển thị tối đa một tin mỗi giây.
 
-**Kết quả:**
-- `server.jks` - Server keystore (chứa private key)
-- `client-truststore.jks` - Client truststore (chứa public cert)
-- `server.cer` - Certificate (có thể xóa)
-- Password: `changeme`
-
-### Cách sử dụng
-
-#### Server - Khởi động SSL ServerSocket
-```java
-import com.chat.common.crypto.SSLUtil;
-import javax.net.ssl.SSLServerSocket;
-import javax.net.ssl.SSLContext;
-
-SSLContext sslContext = SSLUtil.createServerSSLContext("server.jks", "changeme");
-SSLServerSocket sslServerSocket = SSLUtil.createSSLServerSocket(
-    NetworkConstants.TCP_SSL_PORT,  // Port 8889
-    sslContext
-);
-
-while (true) {
-    SSLSocket sslSocket = (SSLSocket) sslServerSocket.accept();
-    System.out.println("Client connected via: " + sslSocket.getSession().getCipherSuite());
-    
-    // Handle như socket thường
-    new Thread(new ServerHandler(sslSocket)).start();
-}
-```
-
-#### Client - Kết nối SSL
-```java
-import com.chat.common.crypto.SSLUtil;
-import javax.net.ssl.SSLSocket;
-
-// Option 1: Trust all (demo only)
-SSLContext sslContext = SSLUtil.createClientSSLContext();
-
-// Option 2: Use truststore (recommended)
-// SSLContext sslContext = SSLUtil.createClientSSLContext("client-truststore.jks", "changeme");
-
-SSLSocket sslSocket = SSLUtil.createSSLSocket(
-    "192.168.1.100",  // Server IP
-    NetworkConstants.TCP_SSL_PORT,  // Port 8889
-    sslContext
-);
-
-System.out.println("Connected securely with: " + sslSocket.getSession().getCipherSuite());
-
-// Sử dụng SSL socket
-ObjectOutputStream oos = new ObjectOutputStream(sslSocket.getOutputStream());
-ObjectInputStream ois = new ObjectInputStream(sslSocket.getInputStream());
-```
-
-### Port
-- **SSL/TLS Port**: 8889 (NetworkConstants.TCP_SSL_PORT)
-- **Normal TCP Port**: 8888
-
-### Xác minh Encryption
-
-Dùng Wireshark để kiểm tra:
-1. Port 8888 → plaintext messages (readable)
-2. Port 8889 → encrypted TLS handshake + ciphertext (not readable)
-
-```bash
-# Filter trong Wireshark
-tcp.port == 8889
-```
+Server mặc định dùng TTL 1. Chạy server ở chế độ đầy đủ và gõ thông báo tiếng Việt vào console. Thông báo hợp lệ sẽ hiện trong giao diện chat. Để thử TTL 4, dừng server, đặt `CHAT_ADMIN_MULTICAST_TTL=4` rồi khởi động lại. Wireshark dùng bộ lọc hiển thị `ip.dst == 230.0.0.1 && udp.dstport == 9997`. Kiểm tra trường `ip.ttl`.
 
 ---
 
-## Integration Checklist
+## 4. Xác thực server qua TLS
 
-### Client Startup
-```java
-public class ClientMain extends Application {
-    private TcpClient tcpClient;
-    
-    @Override
-    public void start(Stage primaryStage) throws Exception {
-        tcpClient = new TcpClient();
-        
-        // 1. Khởi động UDP Buzz listener
-        tcpClient.initBuzzListener(primaryStage);
-        
-        // 2. Khởi động Multicast listener (nếu có TextArea)
-        TextArea notificationArea = new TextArea();
-        tcpClient.startMulticastListener(notificationArea);
-        
-        // 3. Tự động tìm server
-        UdpDiscovery.discoverServer()
-            .thenAccept(serverAddress -> {
-                if (serverAddress != null) {
-                    System.out.println("Connecting to: " + serverAddress);
-                    connectToServer(serverAddress);  // Kết nối TCP/SSL
-                }
-            });
-        
-        primaryStage.setOnCloseRequest(e -> shutdown());
-        primaryStage.show();
-    }
-    
-    private void shutdown() {
-        tcpClient.stopBuzzListener();
-        tcpClient.stopMulticastListener();
-    }
-}
-```
+Chạy `.\create-keystore.ps1` trên server Windows hoặc `./create-keystore.sh` trên Linux/macOS. Phân phối `client-truststore.jks` của đúng server qua kênh đáng tin cậy. Giữ `server.jks` trên server. Cả hai giao diện JavaFX luôn dùng TLS cho mọi cổng, kể cả cổng nhập thủ công.
 
-### Server Startup
+Client kiểm tra chứng chỉ lá khớp chính xác một chứng chỉ server được cài sẵn trong truststore và kiểm tra thời hạn của chứng chỉ. Chứng chỉ đã ghim xác định server kể cả khi discovery trả về địa chỉ IP động. Khi thay chứng chỉ server, cấp bản truststore mới trước khi client kết nối. Một truststore có thể chứa chứng chỉ lá của nhiều server được phê duyệt.
 
-Chạy `com.chat.server.ServerMain` ở chế độ đầy đủ. Sau khi bind TLS, server tự khởi động discovery với cổng TLS thực tế và bộ gửi multicast nếu đã thiết lập khóa HMAC.
+- `CHAT_TRUSTSTORE` mặc định là `client-truststore.jks` trong thư mục chạy.
+- `CHAT_TRUSTSTORE_PASSWORD` mặc định là `changeme` cho bộ chứng chỉ demo.
+- Kết nối TCP và đọc dữ liệu trong bắt tay TLS có thời gian chờ 5 giây.
+
+### Kiểm thử
+
+Chạy `mvn test` sau khi tạo keystore và truststore. Bộ test tự động kiểm tra discovery multicast/broadcast, nonce, giới hạn lưu lượng, chứng chỉ không tin cậy, replay, vòng đời JavaFX/socket, rollback và chế độ Fixed/Virtual. CI chạy Java 21 trên Windows và Ubuntu. Phép đo TTL và thời gian hiển thị trên Windows qua Wireshark là kiểm thử thực nghiệm riêng.
 
 ---
 
@@ -201,7 +94,6 @@ Chạy `com.chat.server.ServerMain` ở chế độ đầy đủ. Sau khi bind T
 
 | Feature | Protocol | Port | Address |
 |---------|----------|------|---------|
-| TCP Chat (Normal) | TCP | 8888 | Server IP |
 | TCP Chat (Secured) | SSL/TLS | 8889 | Server IP |
 | UDP Discovery | UDP Multicast/Broadcast | 16001 | 239.1.2.4 hoặc địa chỉ broadcast của LAN |
 | UDP Buzz | UDP Unicast | 9998 | Target Client IP |
@@ -222,12 +114,12 @@ Chạy `com.chat.server.ServerMain` ở chế độ đầy đủ. Sau khi bind T
 - Sử dụng IP address chính xác của target client
 
 ### 3. Multicast không nhận thông báo
-- Kiểm tra khóa HMAC giống nhau, đồng hồ được đồng bộ và mạng hỗ trợ multicast 230.0.0.1
+- Kiểm tra khóa công khai đúng cặp với khóa ký của server, đồng bộ đồng hồ và kiểm tra mạng multicast 230.0.0.1
 - Kiểm tra firewall cho UDP port 9997
 - Chắc chắn `startMulticastListener()` được gọi trước khi server gửi
 
 ### 4. SSL Connection Refused
-- Kiểm trap server.jks tồn tại và có đúng password
+- Kiểm tra server.jks, truststore của client và chứng chỉ server đã được ghim
 - Port 8889 không bị firewall chặn
 - Chắc chắn server đang lắng nghe port 8889
 
@@ -241,4 +133,4 @@ Chạy `com.chat.server.ServerMain` ở chế độ đầy đủ. Sau khi bind T
 - `MulticastAdminServer.java` - Admin notification server
 - `SSLUtil.java` - SSL/TLS utilities
 - `create-keystore.bat/sh` - Keystore generation scripts
-- `SSL_SETUP.md` - Detailed SSL setup guide
+- `AdminSigningKeys.java` - Tạo và đọc khóa ký thông báo
