@@ -1,5 +1,6 @@
 package com.chat.bot;
 
+import com.chat.common.protocol.NetworkConstants;
 import com.chat.grpc.CensorProto;
 import com.chat.grpc.CensorServiceGrpc;
 import io.grpc.Server;
@@ -17,7 +18,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class CensorBotServer {
-    private static final int PORT = 50051;
     // Danh sách từ cấm sẽ được nạp từ file
     private static final List<String> BAD_WORDS = Collections.synchronizedList(new ArrayList<>());
     
@@ -25,19 +25,37 @@ public class CensorBotServer {
     private static final String BANNED_FILE_PATH = "banned_words.txt";
 
     public static void main(String[] args) throws IOException, InterruptedException {
+        int port = resolvePort(args);
         // 1. Nạp danh sách từ cấm từ file
         loadBadWords();
 
         // 2. Khởi chạy gRPC Server
-        Server server = ServerBuilder.forPort(PORT)
+        Server server = ServerBuilder.forPort(port)
                 .addService(new CensorServiceImpl())
                 .build();
 
-        System.out.println("Censor Bot Server started on port " + PORT);
+        System.out.println("Censor Bot Server started on port " + port);
         System.out.println("Đã nạp " + BAD_WORDS.size() + " từ khoá cấm vào bộ nhớ.");
         
         server.start();
         server.awaitTermination();
+    }
+
+    private static int resolvePort(String[] args) {
+        if (args != null && args.length > 0 && args[0] != null && !args[0].isBlank()) {
+            try {
+                return Integer.parseInt(args[0].trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        String envPort = System.getenv("CHAT_GRPC_PORT");
+        if (envPort != null && !envPort.isBlank()) {
+            try {
+                return Integer.parseInt(envPort.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return NetworkConstants.GRPC_PORT;
     }
 
     // Hàm đọc file và xử lý định dạng JSON: "tu_khoa": 1,

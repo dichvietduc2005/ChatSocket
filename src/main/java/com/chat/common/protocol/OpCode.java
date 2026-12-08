@@ -12,6 +12,9 @@ public enum OpCode {
     CHAT_GROUP, // Tin nhắn nhóm (broadcast)
     SECURE_CHAT, // Tin nhắn qua SSL/TLS
     FILE_TRANSFER, // Thông báo gửi file (chứa link HTTP)
+    JOIN_ROOM, // Tham gia / tạo phòng chat (JOIN <phòng> / /join <phòng>)
+    LEAVE_ROOM, // Rời phòng chat hiện tại
+    LEFT, // Thông báo khi client rời đi hoặc ngắt kết nối đột ngột
 
     // === UDP Opcodes ===
     DISCOVERY_REQ, // Client hỏi "Server đâu?" (Broadcast)

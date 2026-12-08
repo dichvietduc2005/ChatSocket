@@ -2,6 +2,7 @@ package com.chat.common.crypto;
 
 import javax.net.ssl.*;
 import java.io.FileInputStream;
+import java.net.InetAddress;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 
@@ -104,8 +105,26 @@ public class SSLUtil {
      * Tạo SSLServerSocket từ SSLContext với cấu hình backlog và reuseAddress.
      */
     public static SSLServerSocket createSSLServerSocket(int port, int backlog, SSLContext sslContext) throws Exception {
+        return createSSLServerSocket(null, port, backlog, sslContext);
+    }
+
+    /**
+     * Tạo SSLServerSocket từ SSLContext với host bind động, backlog và reuseAddress.
+     */
+    public static SSLServerSocket createSSLServerSocket(
+            String host,
+            int port,
+            int backlog,
+            SSLContext sslContext
+    ) throws Exception {
         SSLServerSocketFactory factory = sslContext.getServerSocketFactory();
-        SSLServerSocket serverSocket = (SSLServerSocket) factory.createServerSocket(port, backlog);
+        SSLServerSocket serverSocket;
+        if (host == null || host.isBlank() || "0.0.0.0".equals(host.trim()) || "::".equals(host.trim())) {
+            serverSocket = (SSLServerSocket) factory.createServerSocket(port, backlog);
+        } else {
+            InetAddress bindAddr = InetAddress.getByName(host.trim());
+            serverSocket = (SSLServerSocket) factory.createServerSocket(port, backlog, bindAddr);
+        }
         serverSocket.setReuseAddress(true);
         return serverSocket;
     }

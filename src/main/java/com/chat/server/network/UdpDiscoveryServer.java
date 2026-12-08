@@ -6,14 +6,23 @@ import java.io.IOException;
 import java.util.Collections;
 
 public class UdpDiscoveryServer {
+    private final int discoveryPort;
     private DatagramSocket socket;
     private Thread listenerThread;
     private boolean isRunning = false;
     private String serverIP;
 
+    public UdpDiscoveryServer() {
+        this(NetworkConstants.UDP_DISCOVERY_PORT);
+    }
+
+    public UdpDiscoveryServer(int discoveryPort) {
+        this.discoveryPort = discoveryPort > 0 ? discoveryPort : NetworkConstants.UDP_DISCOVERY_PORT;
+    }
+
     public void start() {
         try {
-            socket = new DatagramSocket(NetworkConstants.UDP_DISCOVERY_PORT);
+            socket = new DatagramSocket(discoveryPort);
             socket.setBroadcast(true);
 
             serverIP = getLocalNetworkIP();
@@ -22,12 +31,11 @@ public class UdpDiscoveryServer {
             }
 
             isRunning = true;
-            listenerThread = new Thread(this::listenForDiscovery);
+            listenerThread = new Thread(this::listenForDiscovery, "udp-discovery-listener");
             listenerThread.setDaemon(true);
             listenerThread.start();
 
-            System.out.println("UDP Discovery Server started on port " +
-                             NetworkConstants.UDP_DISCOVERY_PORT);
+            System.out.println("UDP Discovery Server started on port " + discoveryPort);
             System.out.println("Server IP: " + serverIP);
         } catch (SocketException e) {
             System.err.println("Failed to start UDP Discovery Server: " + e.getMessage());

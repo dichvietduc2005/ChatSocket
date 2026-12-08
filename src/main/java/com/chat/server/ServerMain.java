@@ -4,6 +4,7 @@ import com.chat.bot.CensorBotServer;
 import com.chat.common.crypto.SSLUtil;
 import com.chat.server.config.ServerConfig;
 import com.chat.server.core.ServerHandler;
+import com.chat.server.core.ServerManager;
 import com.chat.server.logging.IpMasker;
 import com.chat.server.logging.ServerMetricsSampler;
 import com.chat.server.logging.StructuredJsonLogger;
@@ -13,9 +14,13 @@ import com.chat.server.network.UdpDiscoveryServer;
 import com.chat.server.network.WebSocketServer;
 
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -80,16 +85,20 @@ public class ServerMain {
         ACTIVE_LOGGER.set(jsonLogger);
         ACTIVE_SAMPLER.set(sampler);
 
-        if (!config.isLoadTest()) {
-            startAuxiliaryServices();
-        } else {
+        List<AutoCloseable> serviceStoppers = startConfiguredServices(config);
+        if (config.isLoadTest()) {
             System.out.println(">>> LOAD-TEST MODE ACTIVE (executor=" + config.executorMode()
                     + ", backlog=" + config.backlog() + ") <<<");
         }
 
-        SSLContext sslContext = SSLUtil.createServerSSLContext(config.keystorePath(), config.keystorePassword());
-        SSLServerSocket sslServerSocket = SSLUtil.createSSLServerSocket(config.port(), config.backlog(), sslContext);
-        int boundPort = sslServerSocket.getLocalPort();
+        ServerSocket serverSocket;
+        if (config.isPlainTcp()) {
+            serverSocket = createPlainServerSocket(config.host(), config.port(), config.backlog());
+        } else {
+            SSLContext sslContext = SSLUtil.createServerSSLContext(config.keystorePath(), config.keystorePassword());
+            serverSocket = SSLUtil.createSSLServerSocket(config.host(), config.port(), config.backlog(), sslContext);
+        }
+        int boundPort = serverSocket.getLocalPort();
 
         if (jsonLogger != null) {
             jsonLogger.logEvent("SERVER_STARTED", "server", config.host(), 0L,
@@ -97,87 +106,154 @@ public class ServerMain {
         }
 
         AtomicBoolean running = new AtomicBoolean(true);
+        String transportLabel = config.isPlainTcp() ? "TCP" : "SSL/TLS";
         Thread acceptThread = new Thread(() -> {
-            System.out.println("[Service] SSL/TLS Chat Server is running on port " + boundPort
+            System.out.println("[Service] " + transportLabel + " Chat Server is running on "
+                    + config.host() + ":" + boundPort
                     + " (executor=" + config.executorMode() + ")");
-            while (running.get() && !sslServerSocket.isClosed()) {
+            while (running.get() && !serverSocket.isClosed()) {
                 try {
-                    SSLSocket sslClientSocket = (SSLSocket) sslServerSocket.accept();
-                    pool.execute(new ServerHandler(sslClientSocket));
+                    Socket clientSocket = serverSocket.accept();
+                    if (clientSocket instanceof SSLSocket sslClientSocket) {
+                        pool.execute(new ServerHandler(sslClientSocket));
+                    } else {
+                        pool.execute(new ServerHandler(clientSocket));
+                    }
                 } catch (IOException e) {
-                    if (running.get() && !sslServerSocket.isClosed()) {
-                        System.err.println("Error accepting SSL client: " + IpMasker.maskSensitiveText(e.getMessage()));
+                    if (running.get() && !serverSocket.isClosed()) {
+                        System.err.println("Error accepting client: " + IpMasker.maskSensitiveText(e.getMessage()));
                     }
                 }
             }
-        }, "ssl-accept-thread");
+        }, "chat-accept-thread");
         acceptThread.setPriority(Thread.MAX_PRIORITY);
         acceptThread.start();
 
-        return new RunningServer(boundPort, running, sslServerSocket, acceptThread, pool, sampler, jsonLogger);
+        return new RunningServer(
+                boundPort,
+                running,
+                serverSocket,
+                acceptThread,
+                pool,
+                sampler,
+                jsonLogger,
+                serviceStoppers
+        );
     }
 
-    private static void startAuxiliaryServices() {
-        System.out.println(">>> ĐANG KHỞI ĐỘNG HỆ THỐNG CHAT SERVER ĐA DỊCH VỤ <<<");
+    private static ServerSocket createPlainServerSocket(String host, int port, int backlog) throws IOException {
+        ServerSocket serverSocket;
+        if (host == null || host.isBlank() || "0.0.0.0".equals(host.trim()) || "::".equals(host.trim())) {
+            serverSocket = new ServerSocket(port, backlog);
+        } else {
+            serverSocket = new ServerSocket(port, backlog, InetAddress.getByName(host.trim()));
+        }
+        serverSocket.setReuseAddress(true);
+        return serverSocket;
+    }
 
-        Thread botThread = new Thread(() -> {
-            try {
-                System.out.println("[Service] Starting Censor Bot (Port 50051)...");
-                CensorBotServer.main(new String[]{});
-            } catch (Exception e) {
-                System.err.println("⚠ Không thể khởi động Bot: " + e.getMessage());
-            }
-        }, "censor-bot-thread");
-        botThread.setDaemon(true);
-        botThread.start();
+    private static List<AutoCloseable> startConfiguredServices(ServerConfig config) {
+        List<AutoCloseable> stoppers = new ArrayList<>();
+        boolean anyAux = config.isEnableUdpDiscovery()
+                || config.isEnableMulticastAdmin()
+                || config.isEnableCensorBot()
+                || config.isEnableHttpFile()
+                || config.isEnableWebSocket();
 
-        Thread httpThread = new Thread(() -> {
-            System.out.println("[Service] Starting HTTP File Server (Port 8080)...");
-            new HttpFileServer().start();
-        }, "http-file-thread");
-        httpThread.setDaemon(true);
-        httpThread.start();
+        if (!anyAux) {
+            return stoppers;
+        }
 
-        Thread wsThread = new Thread(() -> {
-            System.out.println("[Service] Starting WebSocket Log Server (Port 8887)...");
-            new WebSocketServer().run();
-        }, "websocket-log-thread");
-        wsThread.setDaemon(true);
-        wsThread.start();
+        System.out.println(">>> ĐANG KHỞI ĐỘNG HỆ THỐNG CHAT SERVER (CẤU HÌNH ĐỘNG) <<<");
 
-        Thread udpThread = new Thread(() -> {
-            System.out.println("[Service] Starting UDP Discovery Server...");
-            new UdpDiscoveryServer().start();
-        }, "udp-discovery-thread");
-        udpThread.setDaemon(true);
-        udpThread.start();
+        if (config.isEnableCensorBot()) {
+            Thread botThread = new Thread(() -> {
+                try {
+                    System.out.println("[Service] Starting Censor Bot (Port " + config.grpcPort() + ")...");
+                    CensorBotServer.main(new String[]{String.valueOf(config.grpcPort())});
+                } catch (Exception e) {
+                    System.err.println("⚠ Không thể khởi động Bot: " + e.getMessage());
+                }
+            }, "censor-bot-thread");
+            botThread.setDaemon(true);
+            botThread.start();
+        }
 
-        Thread multicastThread = new Thread(() -> {
-            System.out.println("[Service] Starting Multicast Admin Server...");
-            new MulticastAdminServer().start();
-        }, "multicast-admin-thread");
-        multicastThread.setDaemon(true);
-        multicastThread.start();
+        if (config.isEnableHttpFile()) {
+            HttpFileServer httpFileServer = new HttpFileServer(config.host(), config.httpFilePort());
+            stoppers.add(httpFileServer::stop);
+            Thread httpThread = new Thread(() -> {
+                System.out.println("[Service] Starting HTTP File Server (Port " + config.httpFilePort() + ")...");
+                httpFileServer.start();
+            }, "http-file-thread");
+            httpThread.setDaemon(true);
+            httpThread.start();
+        }
+
+        if (config.isEnableWebSocket()) {
+            WebSocketServer wsServer = new WebSocketServer(config.host(), config.webSocketPort());
+            stoppers.add(() -> {
+                try {
+                    wsServer.stop(500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            Thread wsThread = new Thread(() -> {
+                System.out.println("[Service] Starting WebSocket Log Server (Port " + config.webSocketPort() + ")...");
+                wsServer.run();
+            }, "websocket-log-thread");
+            wsThread.setDaemon(true);
+            wsThread.start();
+        }
+
+        if (config.isEnableUdpDiscovery()) {
+            UdpDiscoveryServer udpServer = new UdpDiscoveryServer(config.udpDiscoveryPort());
+            stoppers.add(udpServer::stop);
+            Thread udpThread = new Thread(() -> {
+                System.out.println("[Service] Starting UDP Discovery Server (Port " + config.udpDiscoveryPort() + ")...");
+                udpServer.start();
+            }, "udp-discovery-thread");
+            udpThread.setDaemon(true);
+            udpThread.start();
+        }
+
+        if (config.isEnableMulticastAdmin()) {
+            MulticastAdminServer multicastServer =
+                    new MulticastAdminServer(config.multicastAddress(), config.multicastPort());
+            stoppers.add(multicastServer::stop);
+            Thread multicastThread = new Thread(() -> {
+                System.out.println("[Service] Starting Multicast Admin Server ("
+                        + config.multicastAddress() + ":" + config.multicastPort() + ")...");
+                multicastServer.start();
+            }, "multicast-admin-thread");
+            multicastThread.setDaemon(true);
+            multicastThread.start();
+        }
+
+        return stoppers;
     }
 
     public static final class RunningServer implements AutoCloseable {
         private final int port;
         private final AtomicBoolean running;
-        private final SSLServerSocket serverSocket;
+        private final ServerSocket serverSocket;
         private final Thread acceptThread;
         private final ExecutorService pool;
         private final ServerMetricsSampler sampler;
         private final StructuredJsonLogger logger;
+        private final List<AutoCloseable> serviceStoppers;
         private final AtomicBoolean closed = new AtomicBoolean(false);
 
         private RunningServer(
                 int port,
                 AtomicBoolean running,
-                SSLServerSocket serverSocket,
+                ServerSocket serverSocket,
                 Thread acceptThread,
                 ExecutorService pool,
                 ServerMetricsSampler sampler,
-                StructuredJsonLogger logger
+                StructuredJsonLogger logger,
+                List<AutoCloseable> serviceStoppers
         ) {
             this.port = port;
             this.running = running;
@@ -186,6 +262,7 @@ public class ServerMain {
             this.pool = pool;
             this.sampler = sampler;
             this.logger = logger;
+            this.serviceStoppers = serviceStoppers;
         }
 
         public int getPort() {
@@ -202,6 +279,12 @@ public class ServerMain {
                 return;
             }
             running.set(false);
+            for (AutoCloseable stopper : serviceStoppers) {
+                try {
+                    stopper.close();
+                } catch (Exception ignored) {
+                }
+            }
             try {
                 if (!serverSocket.isClosed()) {
                     serverSocket.close();
@@ -213,6 +296,7 @@ public class ServerMain {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+            ServerManager.resetState();
             pool.shutdownNow();
             if (sampler != null) {
                 sampler.close();

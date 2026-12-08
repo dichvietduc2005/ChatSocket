@@ -6,23 +6,35 @@ import java.io.IOException;
 import java.util.Scanner;
 
 public class MulticastAdminServer {
+    private final String multicastAddress;
+    private final int multicastPort;
     private MulticastSocket socket;
     private InetAddress multicastGroup;
     private boolean isRunning = false;
     private Thread senderThread;
 
+    public MulticastAdminServer() {
+        this(NetworkConstants.MULTICAST_ADDRESS, NetworkConstants.MULTICAST_PORT);
+    }
+
+    public MulticastAdminServer(String multicastAddress, int multicastPort) {
+        this.multicastAddress = (multicastAddress == null || multicastAddress.isBlank())
+                ? NetworkConstants.MULTICAST_ADDRESS
+                : multicastAddress.trim();
+        this.multicastPort = multicastPort > 0 ? multicastPort : NetworkConstants.MULTICAST_PORT;
+    }
+
     public void start() {
         try {
             socket = new MulticastSocket();
-            multicastGroup = InetAddress.getByName(NetworkConstants.MULTICAST_ADDRESS);
+            multicastGroup = InetAddress.getByName(multicastAddress);
 
             isRunning = true;
             System.out.println("Multicast Admin Server started");
-            System.out.println("Multicast address: " + NetworkConstants.MULTICAST_ADDRESS +
-                             ":" + NetworkConstants.MULTICAST_PORT);
+            System.out.println("Multicast address: " + multicastAddress + ":" + multicastPort);
             System.out.println("Type messages to broadcast to all clients (type 'exit' to stop):");
 
-            senderThread = new Thread(this::sendAdminMessages);
+            senderThread = new Thread(this::sendAdminMessages, "multicast-admin-sender");
             senderThread.setDaemon(true);
             senderThread.start();
 
@@ -45,7 +57,7 @@ public class MulticastAdminServer {
                 data,
                 data.length,
                 multicastGroup,
-                NetworkConstants.MULTICAST_PORT
+                multicastPort
             );
 
             socket.send(packet);

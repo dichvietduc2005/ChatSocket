@@ -62,6 +62,11 @@ public class ChatController {
             case CHAT_GROUP:
                 txtMessageArea.appendText(msg.getSender() + ": " + msg.getContent() + "\n");
                 break;
+            case LEFT:
+            case JOIN_ROOM:
+            case ERROR:
+                txtMessageArea.appendText("[" + msg.getOpCode() + "] " + msg.getContent() + "\n");
+                break;
             case USER_LIST:
                 // Parse users với IP: "user1:IP1,user2:IP2"
                 String[] usersWithIP = msg.getContent().split(",");

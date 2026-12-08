@@ -1,5 +1,6 @@
 package com.chat.server.network;
 
+import com.chat.common.protocol.NetworkConstants;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
 
@@ -9,12 +10,24 @@ import java.time.format.DateTimeFormatter;
 
 public class WebSocketServer extends org.java_websocket.server.WebSocketServer {
 
-    private static final int PORT = 8887; // Port riêng cho WebSocket
+    private final int port;
     private static WebSocketServer instance;
 
     public WebSocketServer() {
-        super(new InetSocketAddress(PORT));
+        this(NetworkConstants.DEFAULT_HOST, NetworkConstants.WEBSOCKET_PORT);
+    }
+
+    public WebSocketServer(String host, int port) {
+        super(createAddress(host, port > 0 ? port : NetworkConstants.WEBSOCKET_PORT));
+        this.port = port > 0 ? port : NetworkConstants.WEBSOCKET_PORT;
         instance = this;
+    }
+
+    private static InetSocketAddress createAddress(String host, int port) {
+        if (host == null || host.isBlank() || NetworkConstants.DEFAULT_HOST.equals(host.trim())) {
+            return new InetSocketAddress(port);
+        }
+        return new InetSocketAddress(host.trim(), port);
     }
 
     // --- CÁC HÀM OVERRIDE CỦA THƯ VIỆN ---
@@ -41,7 +54,7 @@ public class WebSocketServer extends org.java_websocket.server.WebSocketServer {
 
     @Override
     public void onStart() {
-        System.out.println("[WebSocket] Log Server started on port " + PORT);
+        System.out.println("[WebSocket] Log Server started on port " + port);
     }
 
     // --- HÀM STATIC ĐỂ GỬI LOG TỪ BẤT KỲ ĐÂU ---
